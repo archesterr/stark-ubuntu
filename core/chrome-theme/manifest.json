@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Stark",
+  "version": "3.0",
+  "description": "Hot-rod red, gold and gunmetal",
+  "theme": {
+    "images": { "theme_ntp_background": "images/ntp.jpg" },
+    "colors": {
+      "frame": [8, 10, 12],
+      "frame_inactive": [12, 14, 16],
+      "toolbar": [136, 17, 25],
+      "tab_text": [238, 186, 64],
+      "tab_background_text": [198, 191, 179],
+      "bookmark_text": [210, 205, 195],
+      "toolbar_button_icon": [240, 191, 78],
+      "omnibox_background": [8, 10, 12],
+      "omnibox_text": [210, 205, 195],
+      "ntp_background": [8, 10, 12],
+      "ntp_text": [210, 205, 195],
+      "ntp_link": [238, 186, 64]
+    },
+    "properties": {
+      "ntp_background_alignment": "center",
+      "ntp_background_repeat": "no-repeat"
+    }
+  }
+}

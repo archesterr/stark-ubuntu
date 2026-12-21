@@ -1,0 +1,13 @@
+/* Stark for Obsidian: Settings > Appearance > CSS snippets (put this file in <vault>/.obsidian/snippets/) */
+.theme-dark {
+  --background-primary: #080a0c; --background-primary-alt: #881119;
+  --background-secondary: #881119; --background-secondary-alt: #080a0c;
+  --background-modifier-border: #881119; --background-modifier-hover: #881119;
+  --text-normal: #d2cdc3; --text-muted: #7a8390; --text-faint: #555c65;
+  --text-accent: #eeba40; --text-accent-hover: #f0bf4e;
+  --interactive-accent: #ce1926; --interactive-accent-hover: #eeba40;
+  --text-selection: rgba(206, 25, 38, 0.35);
+  --link-color: #eeba40; --link-color-hover: #e7cf98;
+  --color-red: #6a737f; --color-orange: #7a8390; --color-yellow: #e7cf98; --color-green: #eeba40;
+  --color-cyan: #f0c153; --color-blue: #ebab17; --color-purple: #ce1926; --color-pink: #f0bf4e;
+}

@@ -1,0 +1,51 @@
+/* STARK-THEME-START: Stark colors for libadwaita / GTK4 apps (Files, Settings, Text Editor...) */
+@define-color accent_color #f0bf4e;
+@define-color accent_bg_color #ce1926;
+@define-color accent_fg_color #090a0c;
+
+/* error / warning / success all stay in Stark greens */
+@define-color destructive_color #eeba40;
+@define-color destructive_bg_color #a4141e;
+@define-color destructive_fg_color #090a0c;
+@define-color success_color #f0bf4e;
+@define-color success_bg_color #ce1926;
+@define-color success_fg_color #090a0c;
+@define-color warning_color #e7cf98;
+@define-color warning_bg_color #aa151f;
+@define-color warning_fg_color #090a0c;
+@define-color error_color #eeba40;
+@define-color error_bg_color #a4141e;
+@define-color error_fg_color #090a0c;
+
+/* gunmetal surfaces */
+@define-color window_bg_color #881119;
+@define-color window_fg_color #eddbb0;
+@define-color view_bg_color #0c0e10;
+@define-color view_fg_color #eddbb0;
+@define-color headerbar_bg_color #881119;
+@define-color headerbar_fg_color #eddbb0;
+@define-color headerbar_border_color #eddbb0;
+@define-color headerbar_backdrop_color @window_bg_color;
+@define-color headerbar_shade_color rgba(0, 0, 0, 0.36);
+@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.9);
+@define-color sidebar_bg_color #881119;
+@define-color sidebar_fg_color #eddbb0;
+@define-color sidebar_backdrop_color #881119;
+@define-color sidebar_shade_color rgba(0, 0, 0, 0.36);
+@define-color secondary_sidebar_bg_color #0d0f12;
+@define-color secondary_sidebar_fg_color #eddbb0;
+@define-color secondary_sidebar_backdrop_color #0d0f12;
+@define-color secondary_sidebar_shade_color rgba(0, 0, 0, 0.36);
+@define-color card_bg_color rgba(240, 191, 78, 0.06);
+@define-color card_fg_color #eddbb0;
+@define-color card_shade_color rgba(0, 0, 0, 0.36);
+@define-color dialog_bg_color #881119;
+@define-color dialog_fg_color #eddbb0;
+@define-color popover_bg_color #881119;
+@define-color popover_fg_color #eddbb0;
+@define-color popover_shade_color rgba(0, 0, 0, 0.25);
+@define-color thumbnail_bg_color #881119;
+@define-color thumbnail_fg_color #eddbb0;
+@define-color shade_color rgba(0, 0, 0, 0.36);
+@define-color scrollbar_outline_color rgba(0, 0, 0, 0.5);
+/* STARK-THEME-END */

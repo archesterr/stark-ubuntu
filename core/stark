@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""jarvis (also: stark) - Tony Stark's assistant in your terminal. Works from any shell (bash, zsh, fish, ...).
+
+  jarvis                  this help
+  jarvis banner           the portrait + quip shown in new terminals
+  jarvis quip             one of Stark's lines
+  jarvis say <text>       Stark's portrait with a speech bubble
+  jarvis reactor          the arc reactor spins up             (any key stops a visual)
+  jarvis hud              targeting HUD: scan, lock, report
+  jarvis repulsor         charge and fire a repulsor
+  jarvis data             J.A.R.V.I.S. data rain
+  jarvis protocol         reactor, HUD, then repulsor
+  jarvis boot             the boot sequence from a new terminal
+  jarvis wallpaper [fetch|off|on|status]   random wallpapers fitted to your monitors
+  jarvis portrait [FILE]  new banner portrait
+  jarvis off | on         reactions to your commands off / on
+  jarvis anim off | on    the boot animation off / on
+  jarvis doctor           check what works and how to fix the rest
+"""
+import math, os, random, select, shutil, signal, subprocess, sys, textwrap, time
+
+HOME = os.path.expanduser("~")
+STARK = os.path.join(HOME, ".local/share/stark")
+CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "stark")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "stark-portrait.ans")
+OFF, NOANIM = os.path.join(CFG, "off"), os.path.join(CFG, "no-anim")
+OUT = sys.stdout
+NAME = "stark" if os.path.basename(sys.argv[0]) == "stark" else "jarvis"
+
+
+def fg(r, g, b): return f"\x1b[38;2;{r};{g};{b}m"
+def bg(r, g, b): return f"\x1b[48;2;{r};{g};{b}m"
+# hot-rod red, gold, champagne, silver, arc-reactor blue (bright, deep)
+RED_, GOLD_, CHAMP_, SILV_, ARC_, ARC2_ = (206, 25, 38), (238, 186, 64), (231, 207, 152), (210, 205, 195), (127, 227, 255), (60, 170, 230)
+RD, G, C, S, A, A2, DIM, R, B = fg(*RED_), fg(*GOLD_), fg(*CHAMP_), fg(*SILV_), fg(*ARC_), fg(*ARC2_), fg(79, 85, 94), "\x1b[0m", "\x1b[1m"
+WHITE = (255, 255, 255)
+HEXCH = "0123456789ABCDEF"
+
+QUIPS = [
+    "Version one is a prototype. Version two ships.", "If it compiles on the first try, check the tests.",
+    "Every outage is just an unscheduled upgrade.", "Build it in a cave if you have to. Then make it better.",
+    "The suit is only as good as its telemetry.", "Automate the boring parts. Keep the fun ones.",
+    "Clusters don't scale themselves. Well, mine do.", "Ship it, measure it, improve it. Repeat.",
+    "Arc reactor stable. Pipelines green. Proceed.", "Genius is mostly logs, metrics and coffee.",
+    "Rollback plan first. Heroics second.", "Good engineers fix bugs. Great ones make them impossible.",
+    "I don't guess. I benchmark.", "Redundancy is a superpower.", "Let's make production boring.",
+    "Prototype at midnight, deploy by morning.",
+]
+NOTFOUND = ["Sir, '{}' isn't in any database I have access to.", "I'm afraid '{}' doesn't exist, sir. Shall I build it?",
+            "'{}'? Not a known protocol, sir.", "No record of '{}', sir. Perhaps a typo?"]
+FAILED = ["Sir, that didn't go as planned.", "Something malfunctioned, sir. Diagnostics point at the code.",
+          "Failure logged. Shall I run diagnostics?", "That one exploded, sir. Metaphorically.", "Telemetry indicates a problem, sir."]
+DONE = ["Task complete, sir.", "All done. Shall I render the results?", "Finished, sir. Rather quickly, considering."]
+PRE = [(("git push",), "Uploading to the cloud, sir."), (("ssh ",), "Establishing a secure uplink, sir."),
+       (("kubectl delete", "rm -rf", "rm -fr"), "Sir, I'd advise caution with that.")]
+
+
+def line(msg, err=False):
+    (sys.stderr if err else OUT).write(f"{G}◆ {C}{msg}{R}\n")
+
+
+def is_on(): return not os.environ.get("STARK_OFF") and not os.path.exists(OFF)
+def size(): s = shutil.get_terminal_size((80, 24)); return s.columns, s.lines
+def tty_ok(): return OUT.isatty() and os.environ.get("TERM", "dumb") != "dumb"
+
+
+class Screen:
+    """Alternate screen, hidden cursor, keypress or Ctrl+C stops; always restores the terminal."""
+    def __init__(self, alt=True): self.alt, self.old = alt, None
+    def __enter__(self):
+        try:
+            import termios, tty
+            self.fd = sys.stdin.fileno(); self.old = termios.tcgetattr(self.fd); tty.setcbreak(self.fd)
+        except Exception:
+            self.old = None
+        OUT.write(("\x1b[?1049h\x1b[2J" if self.alt else "") + "\x1b[?25l"); OUT.flush()
+        signal.signal(signal.SIGINT, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        return self
+    def key(self, t):
+        if self.old is None: time.sleep(t); return False
+        r, _, _ = select.select([sys.stdin], [], [], t)
+        if r: os.read(self.fd, 64); return True
+        return False
+    def __exit__(self, *a):
+        OUT.write("\x1b[0m\x1b[?25h" + ("\x1b[?1049l" if self.alt else "")); OUT.flush()
+        if self.old is not None:
+            import termios; termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+        return a[0] is KeyboardInterrupt
+
+
+def put(cells, C, Rr):
+    OUT.write("\x1b[2J" + "".join(f"\x1b[{y + 1};{x + 1}H{v}" for (y, x), v in cells.items() if 0 <= y < Rr and 0 <= x < C - 1) + R); OUT.flush()
+
+
+def text_at(cells, y, x, s, col):
+    for i, ch in enumerate(s): cells[(y, x + i)] = col + ch
+
+
+# ── visuals ──────────────────────────────────────────────────────────────────
+def boot(force=False):
+    """~1 s: J.A.R.V.I.S. boot lines with filling bars, then cleared for the banner."""
+    if not tty_ok() or size()[0] < 70: return
+    if not force and (os.environ.get("STARK_NO_ANIM") or os.path.exists(NOANIM)): return
+    rows = ["J.A.R.V.I.S.  boot", "arc reactor", "repulsors", "flight stabilizers", "HUD overlay", "uplink"]
+    H, N = len(rows) + 1, 16
+    with Screen(alt=False) as sc:
+        OUT.write("\n" * H)
+        for k in range(1, N + 1):
+            out = [f"\x1b[{H}A"]
+            for i, name in enumerate(rows):
+                p = max(0.0, min(1.0, k / N * 1.6 - i * 0.12)); n = int(p * 26)
+                stat = f"{G}ONLINE" if p >= 1 else DIM + "".join(random.choice(HEXCH) for _ in range(4))
+                out.append(f"  {A2}▸ {S}{name:<20}{A}{'█' * n}{DIM}{'░' * (26 - n)}  {stat}{R}\x1b[K\n")
+            out.append(f"  {RD}{'━' * 60}{R}\n")
+            OUT.write("".join(out)); OUT.flush()
+            if sc.key(0.045): break
+        OUT.write(f"\x1b[{H}A\x1b[J")
+
+
+def reactor(secs=4.5):
+    """The arc reactor spins up: coil segments, inner triangle, a core that brightens, then a flash."""
+    if not tty_ok(): return
+    C, Rr = size(); cx, cy = C / 2, Rr / 2; big = min(cy - 1, C / 4.4)
+    with Screen() as sc:
+        start = time.time()
+        while (el := time.time() - start) < secs:
+            power = min(1, el / (secs * 0.75)); cells = {}
+            n0 = int(2 * math.pi * big * 1.7)
+            for k in range(n0):                                    # outer casing
+                a = 2 * math.pi * k / n0; cells[(int(cy + big * math.sin(a)), int(cx + big * 2.1 * math.cos(a)))] = fg(*SILV_) + "·"
+            r2 = big * 0.78; n = int(2 * math.pi * r2 * 1.7)       # ten coils, spinning faster as power rises
+            for k in range(n):
+                a = 2 * math.pi * k / n + el * (1 + 5 * power)
+                if ((a % (2 * math.pi)) / (2 * math.pi) * 10) % 1 < 0.78:
+                    lvl = power * (0.6 + 0.4 * math.sin(el * 9 + k))
+                    col = ARC_ if lvl > .55 else ARC2_ if lvl > .25 else (40, 80, 110)
+                    cells[(int(cy + r2 * math.sin(a)), int(cx + r2 * 2.1 * math.cos(a)))] = fg(*col) + "█"
+            r3 = big * 0.5                                         # inner triangle
+            for k in range(3):
+                a0, a1 = math.radians(90 + 120 * k - el * 40), math.radians(210 + 120 * k - el * 40)
+                for t in range(41):
+                    u = t / 40
+                    cells[(int(cy - r3 * ((1 - u) * math.sin(a0) + u * math.sin(a1))), int(cx + r3 * 2.1 * ((1 - u) * math.cos(a0) + u * math.cos(a1))))] = fg(*ARC2_) + "•"
+            core = int(1 + power * 3)
+            for dy in range(-core, core + 1):
+                for dx in range(-core * 2, core * 2 + 1):
+                    d = math.hypot(dx / 2, dy)
+                    if d <= core: cells[(int(cy) + dy, int(cx) + dx)] = fg(*(WHITE if d < core * .5 else ARC_)) + ("█" if d < core * .7 else "▓")
+            text_at(cells, Rr - 2, 2, f"ARC REACTOR  output {int(power * 3000):>4} GJ/s", A2)
+            text_at(cells, Rr - 2, max(2, C - 24), "STARK INDUSTRIES", RD)
+            put(cells, C, Rr)
+            if sc.key(0.05): break
+        for col in (WHITE, ARC_, ARC2_, (20, 50, 70)):            # flash
+            OUT.write(bg(*col) + "\x1b[2J"); OUT.flush(); time.sleep(0.05)
+    line("Arc reactor at full power, sir.")
+
+
+def hud(secs=5.0):
+    """Targeting HUD: rotating reticle, scan sweep, targets acquired and locked, readouts."""
+    if not tty_ok(): return
+    C, Rr = size(); cx, cy = C / 2, Rr / 2; rad = min(cy - 2, C / 5)
+    targets = [[random.uniform(.12, .88) * C, random.uniform(.18, .82) * Rr, 0.0, random.randint(1000, 9999)] for _ in range(4)]
+    with Screen() as sc:
+        start = time.time()
+        while (el := time.time() - start) < secs:
+            cells = {}
+            for k in range(0, 360, 3):                             # rotating reticle (gold) and inner ring (red)
+                a = math.radians(k + el * 50)
+                if (k // 15) % 2: cells[(int(cy + rad * math.sin(a)), int(cx + rad * 2.1 * math.cos(a)))] = G + "·"
+                b = math.radians(k - el * 80)
+                if k % 9 == 0: cells[(int(cy + rad * .55 * math.sin(b)), int(cx + rad * .55 * 2.1 * math.cos(b)))] = RD + "◦"
+            for x in range(int(cx - rad * 2.3), int(cx + rad * 2.3)): cells.setdefault((int(cy), x), DIM + "─")
+            for y in range(int(cy - rad - 1), int(cy + rad + 2)): cells.setdefault((y, int(cx)), DIM + "│")
+            cells[(int(cy), int(cx))] = B + G + "╋"
+            sweep = (el * 0.45) % 1 * Rr                            # scan line
+            for x in range(0, C - 1, 2): cells.setdefault((int(sweep), x), A2 + "─")
+            locked = 0
+            for t in targets:
+                if abs(t[1] - sweep) < 1.5 and t[2] == 0: t[2] = el
+                if t[2]:
+                    age = el - t[2]; w = max(2, int(8 - age * 6)); x, y = int(t[0]), int(t[1]); col = RD if age > 0.8 else G
+                    for dx in range(-w, w + 1): cells[(y - w // 2 - 1, x + dx)] = col + "─"; cells[(y + w // 2 + 1, x + dx)] = col + "─"
+                    for dy in range(-w // 2, w // 2 + 1): cells[(y + dy, x - w)] = col + "│"; cells[(y + dy, x + w)] = col + "│"
+                    cells[(y, x)] = col + "◆"
+                    if age > 0.8: locked += 1; text_at(cells, y + w // 2 + 2, x - w, f"LOCK {t[3]}", RD)
+            text_at(cells, 1, 2, f"HUD   alt {12000 + int(el * 340)} ft   spd {420 + int(math.sin(el) * 30)} kt", A2)
+            text_at(cells, 2, 2, f"power {98 - int(el)}%   thrust {'▮' * (3 + int(el) % 6)}", S)
+            text_at(cells, Rr - 2, 2, f"targets {sum(1 for t in targets if t[2])}/{len(targets)}   locked {locked}", G)
+            put(cells, C, Rr)
+            if sc.key(0.06): break
+    line("All targets locked, sir. Awaiting your command.")
+
+
+def repulsor(secs=3.6):
+    """Charge a repulsor (left), then fire a beam across the screen."""
+    if not tty_ok(): return
+    C, Rr = size(); cy, x0 = Rr // 2, max(6, C // 8)
+    with Screen() as sc:
+        start = time.time(); sparks = []
+        while (el := time.time() - start) < secs:
+            cells = {}; charge = min(1, el / (secs * 0.45)); firing = el > secs * 0.45; r = 1 + charge * 3.5
+            for dy in range(-6, 7):                                 # the palm glow
+                for dx in range(-12, 13):
+                    d = math.hypot(dx / 2, dy)
+                    if d <= r: cells[(cy + dy, x0 + dx)] = fg(*(WHITE if d < r * .4 else ARC_ if d < r * .75 else ARC2_)) + "█"
+            if not firing:
+                for _ in range(int(25 * charge)):                   # energy drawn inward
+                    a = random.random() * 6.283; d = random.uniform(r + 2, r + 10)
+                    cells.setdefault((int(cy + d * math.sin(a)), int(x0 + 2 * d * math.cos(a))), A2 + random.choice("·∙•"))
+                text_at(cells, Rr - 2, 2, f"REPULSOR CHARGE {int(charge * 100):>3}%", G)
+            else:
+                f = (el - secs * 0.45) / (secs * 0.55); reach = int(x0 + (C - x0) * min(1, f * 2.2)); width = max(0, int(3 * (1 - f) + 1))
+                for x in range(x0, min(reach, C - 1)):
+                    for dy in range(-width, width + 1):
+                        cells[(cy + dy, x)] = fg(*(WHITE if abs(dy) < width * .4 else ARC_ if abs(dy) < width * .8 else ARC2_)) + "█"
+                for _ in range(8): sparks.append([x0 + random.random() * max(1, reach - x0), cy + random.uniform(-1, 1), random.uniform(-1.2, 1.2), random.uniform(-.6, .6)])
+                text_at(cells, Rr - 2, 2, "REPULSOR FIRED", RD)
+            sparks = sparks[-300:]
+            for s_ in sparks:
+                s_[0] += s_[2] * 2; s_[1] += s_[3]; cells.setdefault((int(s_[1]), int(s_[0])), random.choice((G, A, A2)) + "·")
+            put(cells, C, Rr)
+            if sc.key(0.04): break
+    line("Direct hit, sir.")
+
+
+def data(secs=3.0):
+    """J.A.R.V.I.S. data rain: hex columns in arc blue, gold heads."""
+    if not tty_ok(): return
+    C, Rr = size(); heads = {c: random.randint(-Rr, 0) for c in range(1, C + 1, 2)}
+    with Screen() as sc:
+        end = time.time() + secs
+        while time.time() < end:
+            out = []
+            for c, y in heads.items():
+                for dy, col in ((0, G), (1, A), (4, A2)):
+                    if 1 <= y - dy <= Rr: out.append(f"\x1b[{y - dy};{c}H{col}{random.choice(HEXCH)}")
+                if 1 <= y - 9 <= Rr: out.append(f"\x1b[{y - 9};{c}H ")
+                heads[c] = y + 1 if y <= Rr + 10 else -random.randint(0, Rr)
+            OUT.write("".join(out)); OUT.flush()
+            if sc.key(0.04): break
+    line(random.choice(QUIPS))
+
+
+# ── banner and speech ───────────────────────────────────────────────────────
+def portrait_rows():
+    p = os.environ.get("STARK_PORTRAIT") or os.path.join(STARK, "stark-portrait.png")
+    if not (os.path.isfile(p) and shutil.which("chafa")): return None
+    try:
+        if not os.path.getsize(CACHE) or os.path.getmtime(p) > os.path.getmtime(CACHE): raise OSError
+    except OSError:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        r = subprocess.run(["chafa", "-f", "symbols", "--symbols", "block+border+space", "--colors", "full", "--work", "9",
+                            "--size", "22x11", "--animate", "off", "--polite", "on", p], capture_output=True)
+        if r.returncode: return None
+        open(CACHE, "wb").write(r.stdout)
+    return open(CACHE, encoding="utf-8", errors="replace").read().rstrip("\n").split("\n")
+
+
+def crest_rows():
+    f = os.environ.get("STARK_LOGO") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "fastfetch/stark-logo.txt")
+    try: rows = open(f, encoding="utf-8").read().rstrip("\n").split("\n")
+    except OSError: rows = [" ╭───╮", "╭┤ ◉ ├╮", " ╰───╯"]
+    plain = lambda r: r.replace("$1", "").replace("$2", "").replace("$3", "")
+    w = max(len(plain(r)) for r in rows)
+    return [r.replace("$1", S).replace("$2", RD).replace("$3", A) + R + " " * (w - len(plain(r))) for r in rows], w
+
+
+def banner():
+    if tty_ok(): boot()
+    right = ["", f"{B}{G}T O N Y   S T A R K{R}", f"{RD}{'━' * 29}{R}", f"{S}Stark Industries{R}",
+             f"{S}Arc reactor {A}online{S} · armor {G}standing by{R}", "", f"{G}❝{R} {C}{random.choice(QUIPS)}{R} {G}❞{R}", "",
+             f"{A}◆{R} {S}J.A.R.V.I.S. at your service, sir.{R}"]
+    img = portrait_rows()
+    if img: left, w = [r + R for r in img], 22; right = [""] + right
+    else: left, w = crest_rows()
+    OUT.write("\n")
+    for i in range(max(len(left), len(right))):
+        l = left[i] if i < len(left) and left[i].strip() else " " * w
+        OUT.write(f"  {l}    {right[i] if i < len(right) else ''}\n")
+    OUT.write("\n")
+
+
+def say(text):
+    body = textwrap.wrap(text or "At your service, sir.", 40) or [""]
+    w = max(len(b) for b in body)
+    bub = [f"╭{'─' * (w + 2)}╮"] + [f"│ {b.ljust(w)} │" for b in body] + [f"╰{'─' * (w + 2)}╯"]
+    img = portrait_rows() or []; off = max(0, (len(img) - len(bub)) // 2)
+    OUT.write("\n")
+    for i in range(max(len(img), len(bub))):
+        l = ("  " + (img[i] + R if i < len(img) and img[i].strip() else " " * 22)) if img else "  "
+        b = f"  {G}{bub[i - off]}{R}" if 0 <= i - off < len(bub) else ""
+        OUT.write(l + b + "\n")
+    OUT.write("\n")
+
+
+def react(kind, arg=""):
+    if not is_on(): return
+    if kind == "notfound": line(random.choice(NOTFOUND).format(arg), err=True)
+    elif kind == "fail": line(f"{random.choice(FAILED)} {DIM}(exit {arg})")
+    elif kind == "done": line(f"{random.choice(DONE)} {DIM}({arg}s)")
+    elif kind == "pre":
+        for prefixes, msg in PRE:
+            if arg.lstrip().startswith(prefixes): line(msg); break
+
+
+def flag(path, on, msg):
+    os.makedirs(CFG, exist_ok=True)
+    if on: open(path, "w").close()
+    elif os.path.exists(path): os.remove(path)
+    line(msg)
+
+
+def main(a):
+    c = a[0] if a else "help"
+    run = lambda *x: os.execvp(x[0], list(x))
+    if c == "banner": banner()
+    elif c in ("quip", "decree"): line(random.choice(QUIPS))
+    elif c == "say": say(" ".join(a[1:]))
+    elif c == "reactor": reactor()
+    elif c == "hud": hud()
+    elif c == "repulsor": repulsor()
+    elif c == "data": data()
+    elif c == "protocol": reactor(3); hud(3.5); repulsor()
+    elif c == "boot": boot(force=True)
+    elif c == "react": react(a[1] if len(a) > 1 else "", " ".join(a[2:]))
+    elif c == "off": flag(OFF, True, f"Going quiet, sir. ('{NAME} on' to bring me back)")
+    elif c == "on": flag(OFF, False, "Back online, sir.")
+    elif c == "anim": off = (a[1:2] or ["off"])[0] == "off"; flag(NOANIM, off, "Boot sequence " + ("off." if off else "on."))
+    elif c == "wallpaper": run(os.path.join(STARK, "stark-wallpaper"), *(a[1:] or ["rotate"]))
+    elif c == "portrait":
+        os.path.exists(CACHE) and os.remove(CACHE); run(os.path.join(STARK, "stark-wallpaper"), "portrait", *a[1:])
+    elif c == "doctor": run("bash", os.path.join(STARK, "stark-doctor.sh"))
+    else:
+        OUT.write(f"{G}{NAME}{R} " + " · ".join(f"{S}{x}{R}" for x in (
+            "quip", "say <text>", "reactor", "hud", "repulsor", "data", "protocol", "boot", "banner",
+            "wallpaper [fetch|off|on]", "portrait", "anim on|off", "off|on", "doctor")) + "\n")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except BrokenPipeError:
+        pass

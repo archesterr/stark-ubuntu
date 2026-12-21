@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""stark-wallpaper: fit Iron Man wallpapers to your monitors, fetch some, rotate them at random.
+
+  fetch [N]         download about N (default 10) wallpapers from 4kwallpapers.com/iron-man
+  rotate            pick random wallpaper(s), fit them to the monitors you have now, set them (+ lock screen)
+  status            monitors, wallpapers, timer
+  on [MINUTES]      rotate at login and every MINUTES (default 30), via a systemd user timer
+  off               stop rotating
+  portrait [FILE]   make the terminal-banner portrait from FILE, or from a random wallpaper
+
+Downloaded pictures stay in ~/.local/share/stark/wallpapers on your machine; they are the sites' and artists' work,
+for personal use. Put your own pictures in that folder too."""
+import json, os, pathlib, random, re, subprocess, sys, time, urllib.request
+
+HOME = pathlib.Path.home()
+STARK = HOME / ".local/share/stark"; WALLS = STARK / "wallpapers"; CUR = STARK / "current"; ST = STARK / "state"
+BASE = os.environ.get("STARK_WALL_BASE", "https://4kwallpapers.com")
+UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0 stark-ubuntu"
+UNITS = HOME / ".config/systemd/user"
+try:
+    from PIL import Image, ImageFilter, ImageOps, ImageStat
+except ImportError:
+    Image = None
+
+
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True, timeout=30)
+
+
+def monitors():
+    """[(name, w, h, x, y)] from xrandr; remembered, so the background timer still works without a display."""
+    try:
+        out = sh("xrandr", "--listmonitors").stdout
+        m = [(n, int(w), int(h), int(x), int(y)) for n, w, h, x, y in
+             re.findall(r"^\s*\d+:\s+[+*]*(\S+)\s+(\d+)/\d+x(\d+)/\d+([+-]\d+)([+-]\d+)", out, re.M)]
+        if m:
+            ST.mkdir(parents=True, exist_ok=True); (ST / "monitors.json").write_text(json.dumps(m)); return m
+    except Exception:
+        pass
+    try:
+        return [tuple(x) for x in json.loads((ST / "monitors.json").read_text())]
+    except Exception:
+        print("  (couldn't read your monitors - assuming one 1920x1080 screen; install x11-xserver-utils)")
+        return [("default", 1920, 1080, 0, 0)]
+
+
+def canvas(mons):
+    x0, y0 = min(m[3] for m in mons), min(m[4] for m in mons)
+    return x0, y0, max(m[3] + m[1] for m in mons) - x0, max(m[4] + m[2] for m in mons) - y0
+
+
+def pool():
+    f = sorted(p for p in WALLS.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+    return f or [p for p in [STARK / "stark-wallpaper-3840x1080.jpg"] if p.exists()]
+
+
+def cover(im, w, h):
+    s = max(w / im.width, h / im.height)
+    im = im.resize((max(w, round(im.width * s)), max(h, round(im.height * s))), Image.LANCZOS)
+    l, t = (im.width - w) // 2, (im.height - h) // 2
+    return im.crop((l, t, l + w, t + h))
+
+
+def gset(schema, key, val):
+    sh("gsettings", "set", schema, key, val)
+
+
+def set_wall(path):
+    cur = sh("gsettings", "get", "org.gnome.desktop.background", "picture-uri").stdout.strip()
+    ST.mkdir(parents=True, exist_ok=True)
+    if not (ST / "wallpaper.prev").exists() and cur and "/.local/share/stark/" not in cur:
+        (ST / "wallpaper.prev").write_text(cur + "\n")          # rollback target
+    uri = f"'file://{path}'"
+    for k in ("picture-uri", "picture-uri-dark"):
+        gset("org.gnome.desktop.background", k, uri)
+    gset("org.gnome.desktop.background", "picture-options", "'spanned'")
+    gset("org.gnome.desktop.screensaver", "picture-uri", uri)
+    gset("org.gnome.desktop.screensaver", "picture-options", "'spanned'")
+
+
+def rotate():
+    mons = monitors(); x0, y0, W, H = canvas(mons); files = pool()
+    if not files:
+        sys.exit("no wallpapers yet - run: jarvis wallpaper fetch")
+    if Image is None:                                   # no Pillow: can't resize, so prefer files that already fit
+        fit = [f for f in files if re.search(rf"-{W}x{H}\.", f.name)] or files
+        path = random.choice(fit); print(f"  {path.name} (install python3-pil to fit other sizes)")
+    else:
+        # a picture shaped like the whole desktop (dual-monitor wallpaper) spans it; otherwise each monitor gets its own
+        wide = [f for f in files if len(mons) > 1 and abs(Image.open(f).width / Image.open(f).height - W / H) < 0.1 * W / H]
+        if wide:
+            im = cover(Image.open(random.choice(wide)).convert("RGB"), W, H)
+        else:
+            picks = random.sample(files, len(mons)) if len(files) >= len(mons) else random.choices(files, k=len(mons))
+            im = Image.new("RGB", (W, H))
+            for (n, w, h, x, y), f in zip(mons, picks):
+                im.paste(cover(Image.open(f).convert("RGB"), w, h), (x - x0, y - y0))
+        CUR.mkdir(parents=True, exist_ok=True)
+        path = CUR / f"wall-{int(time.time() * 1000)}.jpg"; im.save(path, quality=92)
+        for old in CUR.glob("wall-*.jpg"):
+            if old != path: old.unlink()
+        print(f"  {len(mons)} monitor(s), {W}x{H}: set")
+    set_wall(path)
+
+
+def get(url, binary=False, ref=None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **({"Referer": ref} if ref else {})})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        d = r.read()
+    return d if binary else d.decode("utf-8", "replace")
+
+
+def best_size(vs, W, H, mw, mh):
+    """vs = [(w, h, url)]: the whole-desktop size if the site has it, else the smallest landscape one that still covers a monitor."""
+    for v in vs:
+        if (v[0], v[1]) == (W, H): return v
+    land = [v for v in vs if v[0] >= v[1]]
+    big = [v for v in land if v[0] >= mw and v[1] >= mh]
+    shaped = [v for v in big if abs(v[0] / v[1] - mw / mh) < 0.08 * mw / mh]
+    pick = shaped or big
+    return min(pick, key=lambda v: v[0] * v[1]) if pick else max(land or vs, key=lambda v: v[0] * v[1])
+
+
+def fetch(n=10):
+    mons = monitors(); _, _, W, H = canvas(mons)
+    mw, mh = max(m[1] for m in mons), max(m[2] for m in mons)
+    WALLS.mkdir(parents=True, exist_ok=True)
+    have = {m[1] for f in WALLS.glob("*") if (m := re.match(r"(\d+)-", f.name))}
+    print(f"  your desktop: {len(mons)} monitor(s), {W}x{H} total")
+    pages = {}
+    for pg in (1, 2, 3):
+        try:
+            html = get(f"{BASE}/iron-man" + (f"?page={pg}" if pg > 1 else ""))
+        except Exception as e:
+            print(f"  couldn't read the wallpaper list ({e})"); break
+        for url, wid in re.findall(r'href="(?:https?://[^"/]*)?(/[a-z0-9-]+/[a-z0-9-]+-(\d+)\.html)"', html):
+            if wid not in have: pages.setdefault(wid, url)
+        if len(pages) >= 3 * n: break
+        time.sleep(1)
+    ids = list(pages); random.shuffle(ids); got = 0
+    for wid in ids:
+        if got >= n: break
+        time.sleep(1)                                   # be gentle with the site
+        try:
+            page = get(BASE + pages[wid])
+            vs = [(int(w), int(h), u) for u, w, h in
+                  re.findall(rf'(/images/wallpapers/[a-z0-9-]+-(\d+)x(\d+)-{wid}\.(?:jpg|png))', page)]
+            if not vs: continue
+            w, h, u = best_size(vs, W, H, mw, mh)
+            data = get(BASE + u, binary=True, ref=BASE + pages[wid])
+            if len(data) < 20000: continue
+            out = WALLS / f"{wid}-{w}x{h}{pathlib.Path(u).suffix}"; out.write_bytes(data)
+            if Image:
+                Image.open(out).verify()
+            got += 1; print(f"  ✓ {out.name}  ({len(data) // 1024} KB)")
+        except Exception as e:
+            print(f"  skipped {wid}: {e}")
+    print(f"  {got} new, {len(list(WALLS.glob('*')))} wallpapers in {WALLS}")
+    if not got and not have:
+        print("  nothing downloaded (the site may be blocking scripts). Put your own pictures in that folder instead.")
+    return got
+
+
+def sc(*a):
+    return sh("systemctl", "--user", *a)
+
+
+def timer_on(minutes=30):
+    UNITS.mkdir(parents=True, exist_ok=True)
+    (UNITS / "stark-wallpaper.service").write_text(
+        f"[Unit]\nDescription=Stark wallpaper\n\n[Service]\nType=oneshot\nExecStart={STARK}/stark-wallpaper rotate\n")
+    (UNITS / "stark-wallpaper.timer").write_text(
+        f"[Unit]\nDescription=Change the Stark wallpaper\n\n[Timer]\nOnStartupSec=30s\nOnUnitActiveSec={minutes}min\n\n"
+        "[Install]\nWantedBy=timers.target\n")
+    sc("daemon-reload"); r = sc("enable", "--now", "stark-wallpaper.timer")
+    print(f"  ✓ new wallpaper at login and every {minutes} min" if r.returncode == 0 else f"  timer not started: {r.stderr.strip()}")
+
+
+def timer_off():
+    sc("disable", "--now", "stark-wallpaper.timer")
+    for u in ("service", "timer"): (UNITS / f"stark-wallpaper.{u}").unlink(missing_ok=True)
+    sc("daemon-reload"); print("  ✓ wallpaper rotation off")
+
+
+def portrait(src=None):
+    if Image is None: sys.exit("needs Pillow: sudo apt install python3-pil")
+    f = pathlib.Path(src) if src else random.choice(pool())
+    im = Image.open(f).convert("RGB"); im.thumbnail((960, 960))
+    side = int(min(im.size) * 0.9); edges = ImageOps.autocontrast(im.convert("L")).filter(ImageFilter.FIND_EDGES)
+    best, bx = -1, 0                                    # the busiest (most detailed) square: usually the face and helmet
+    for i in range(13):
+        x = round((im.width - side) * i / 12)
+        s = ImageStat.Stat(edges.crop((x, 0, x + side, side))).sum[0]
+        if s > best: best, bx = s, x
+    g = ImageOps.autocontrast(im.crop((bx, 0, bx + side, side)).convert("L").resize((310, 310), Image.LANCZOS))
+    im.crop((bx, 0, bx + side, side)).resize((310, 310), Image.LANCZOS).save(STARK / "stark-portrait.png")   # real colors: red and gold already
+    print(f"  ✓ banner portrait from {f.name} (open a new terminal; run again for another one)")
+
+
+def status():
+    mons = monitors(); _, _, W, H = canvas(mons)
+    print(f"monitors: {len(mons)}  desktop {W}x{H}  " + "  ".join(f"{m[0]} {m[1]}x{m[2]}+{m[3]}+{m[4]}" for m in mons))
+    print(f"wallpapers: {len(list(WALLS.glob('*')))} in {WALLS}")
+    print("rotation:", sc("is-active", "stark-wallpaper.timer").stdout.strip() or "off")
+
+
+if __name__ == "__main__":
+    c = (sys.argv[1:] or ["status"])[0]; a = sys.argv[2:]
+    if c == "fetch": fetch(int(a[0]) if a else 10)
+    elif c in ("rotate", "next"): rotate()
+    elif c == "on": timer_on(int(a[0]) if a else 30)
+    elif c == "off": timer_off()
+    elif c == "portrait": portrait(a[0] if a else None)
+    elif c == "status": status()
+    else: print(__doc__)

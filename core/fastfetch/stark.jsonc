@@ -1,0 +1,28 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "~/.config/fastfetch/stark-logo.txt",
+    // 1 = casing (silver), 2 = coil ring (red), 3 = core (arc blue)
+    "color": { "1": "38;2;198;191;179", "2": "38;2;206;25;38", "3": "38;2;238;186;64" },
+    "padding": { "top": 1, "left": 2, "right": 4 }
+  },
+  "display": {
+    "separator": " ▶ ",
+    "color": {
+      "keys": "38;2;240;191;78",
+      "title": "38;2;238;186;64",
+      "separator": "38;2;206;25;38",
+      "output": "38;2;210;205;195"
+    },
+    // usage percentages: low / mid / high all stay in Stark greens
+    "percent": { "color": { "green": "38;2;240;191;78", "yellow": "38;2;231;207;152", "red": "38;2;238;186;64" } }
+  },
+  "modules": [
+    { "type": "title", "color": { "user": "38;2;238;186;64", "at": "38;2;206;25;38", "host": "38;2;231;207;152" } },
+    { "type": "separator", "string": "─" },
+    "os", "kernel", "uptime", "packages", "shell", "de", "terminal",
+    "cpu", "gpu", "memory", "disk",
+    "break", "colors"
+  ]
+}

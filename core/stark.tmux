@@ -1,0 +1,10 @@
+# Stark tmux colors
+set -g status-style "bg=#080a0c,fg=#d2cdc3"
+set -g status-left "#[bg=#ce1926,fg=#080a0c,bold] #S #[default] "
+set -g status-right "#[fg=#ebab17]%H:%M #[fg=#2c333d]| #[fg=#f0bf4e]#h "
+set -g window-status-format " #I:#W "
+set -g window-status-current-format "#[bg=#ebab17,fg=#080a0c,bold] #I:#W "
+set -g pane-border-style "fg=#2c333d"
+set -g pane-active-border-style "fg=#ebab17"
+set -g message-style "bg=#881119,fg=#e7cf98"
+set -g mode-style "bg=#ce1926,fg=#080a0c"

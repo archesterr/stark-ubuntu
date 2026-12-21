@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Stark
+Comment=Clean J.A.R.V.I.S.-style interface tones (original, synthesized)
+Inherits=Yaru,freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

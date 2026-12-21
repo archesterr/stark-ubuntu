@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Stark
+Comment=Hot-rod red, gold and gunmetal (based on Yaru)
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Stark
+IconTheme=Stark-Icons
+CursorTheme=Stark-Cursor

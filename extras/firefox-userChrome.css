@@ -1,0 +1,31 @@
+/* STARK-THEME: Firefox window colors (tabs, toolbar, address bar, menus) */
+:root {
+  --lwt-accent-color: #080a0c !important;
+  --lwt-text-color: #d2cdc3 !important;
+  --toolbar-bgcolor: #881119 !important;
+  --toolbar-color: #d2cdc3 !important;
+  --toolbarbutton-icon-fill: #f0bf4e !important;
+  --tab-selected-bgcolor: #881119 !important;
+  --tab-selected-textcolor: #eeba40 !important;
+  --tab-loading-fill: #eeba40 !important;
+  --tab-line-color: #eeba40 !important;
+  --toolbar-field-background-color: #080a0c !important;
+  --toolbar-field-color: #d2cdc3 !important;
+  --toolbar-field-border-color: #2c333d !important;
+  --toolbar-field-focus-background-color: #0c0e10 !important;
+  --toolbar-field-focus-color: #eddbb0 !important;
+  --toolbar-field-focus-border-color: #ce1926 !important;
+  --urlbarView-highlight-background: #881119 !important;
+  --urlbarView-highlight-color: #eddbb0 !important;
+  --arrowpanel-background: #881119 !important;
+  --arrowpanel-color: #d2cdc3 !important;
+  --arrowpanel-border-color: #2c333d !important;
+  --focus-outline-color: #eeba40 !important;
+  --button-primary-bgcolor: #ce1926 !important;
+  --button-primary-hover-bgcolor: #ebab17 !important;
+  --button-primary-color: #080a0c !important;
+  --sidebar-background-color: #0c0e10 !important;
+  --sidebar-text-color: #d2cdc3 !important;
+}
+#navigator-toolbox, #TabsToolbar, #titlebar { background-color: #080a0c !important; }
+#nav-bar, #PersonalToolbar { background-color: #881119 !important; }

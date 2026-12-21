@@ -1,0 +1,4 @@
+/* STARK-THEME: gunmetal new-tab and home pages */
+@-moz-document url("about:newtab"), url("about:home"), url("about:privatebrowsing") {
+  body, html { background-color: #080a0c !important; color: #d2cdc3 !important; }
+}

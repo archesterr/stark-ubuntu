@@ -1,0 +1,4 @@
+art/*
+!art/README.md
+*.zip
+__pycache__/
