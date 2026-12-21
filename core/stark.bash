@@ -16,18 +16,19 @@ command_not_found_handle() {
 }
 
 # before / after each command (works alongside bash-preexec, starship and friends)
-_stark_t0= _stark_ran= _stark_ready=
+_stark_t0= _stark_ran= _stark_ready= _stark_cmd=
 _stark_preexec() {
   _stark_on || return 0
-  _stark_t0=$SECONDS _stark_ran=1
+  _stark_cmd=$1 _stark_t0=$SECONDS _stark_ran=1
   [[ -t 1 ]] && case $1 in "git push"*|ssh\ *|"kubectl delete"*|"rm -rf"*|"rm -fr"*) stark react pre "$1" ;; esac
 }
 _stark_precmd() {
   local rc=$?                                 # first statement: the next PROMPT_COMMAND parts still see the exit status
   if [[ -n $_stark_ran && -t 1 ]] && _stark_on; then
     local dt=$(( SECONDS - ${_stark_t0:-$SECONDS} ))
-    if (( rc >= 2 && rc != 127 && rc != 130 && rc != 141 && rc != 148 )); then stark react fail $rc
-    elif (( rc == 0 && dt >= 15 )); then stark react done $dt; fi
+    if (( rc >= 2 && rc != 127 && rc != 130 && rc != 141 && rc != 148 )); then stark react fail $rc $dt "$_stark_cmd"
+    elif (( rc == 0 && dt >= 15 )); then stark react done $dt "$_stark_cmd"
+    elif (( rc != 0 && rc != 130 && dt >= 60 )); then stark react fail $rc $dt "$_stark_cmd"; fi
   fi
   _stark_ran=
   return $rc

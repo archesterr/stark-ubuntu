@@ -29,6 +29,15 @@ t "no other cursor forced by the environment" "[ -z \"\${XCURSOR_THEME:-}\" ] ||
 t "GTK settings.ini agree"           "! grep -hs '^gtk-cursor-theme-name=' ~/.config/gtk-3.0/settings.ini ~/.config/gtk-4.0/settings.ini | grep -qv Stark-Cursor" "run icons-cursor/apply-icons-cursor.sh"
 echo "  session: ${XDG_SESSION_TYPE:-unknown}. Some apps only pick up a new cursor after you log out and back in."
 
+echo "━━ WINDOW EFFECTS ━━"
+BMW=burn-my-windows@schneegans.github.com
+t "Burn My Windows installed"        "[ -d $HOME/.local/share/gnome-shell/extensions/$BMW ] || [ -d /usr/share/gnome-shell/extensions/$BMW ]" "bash desktop/apply-windows.sh   (needs internet)"
+t "enabled in your settings"         "gsettings get org.gnome.shell enabled-extensions | grep -q $BMW" "gnome-extensions enable $BMW"
+t "running in this session"          "gnome-extensions info $BMW 2>/dev/null | grep -qiE 'state: *(active|enabled)'" "log out and back in once (Wayland only loads new extensions at login)"
+t "user extensions allowed"          "[ \"\$(gsettings get org.gnome.shell disable-user-extensions)\" = false ]" "gsettings set org.gnome.shell disable-user-extensions false"
+t "animations on"                    "[ \"\$(gsettings get org.gnome.desktop.interface enable-animations)\" = true ]" "gsettings set org.gnome.desktop.interface enable-animations true"
+t "Stark effect profile"             "[ -f \${XDG_CONFIG_HOME:-$HOME/.config}/burn-my-windows/profiles/stark.conf ]" "bash desktop/apply-windows.sh"
+
 echo "━━ WALLPAPER ━━"
 t "wallpapers downloaded"            "[ -n \"\$(ls -A $STARK/wallpapers 2>/dev/null)\" ]" "jarvis wallpaper fetch"
 t "rotation timer"                   "systemctl --user is-enabled stark-wallpaper.timer" "jarvis wallpaper on"

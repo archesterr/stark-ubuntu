@@ -9,7 +9,16 @@
   jarvis hud              targeting HUD: scan, lock, report
   jarvis repulsor         charge and fire a repulsor
   jarvis data             J.A.R.V.I.S. data rain
-  jarvis protocol         reactor, HUD, then repulsor
+  jarvis globe            holographic globe with live uplinks
+  jarvis radar            radar sweep of this machine's real network connections
+  jarvis flight           flight mode: stars, banking horizon, HUD
+  jarvis armor            red and gold plates fly in and lock into place
+  jarvis protocol         reactor, armor, HUD, then repulsor
+
+  jarvis status           live diagnostics: CPU cores, memory, disks, network, battery, temperature, top processes
+  jarvis k8s              your Kubernetes cluster: nodes, unhealthy pods, warnings (read-only)
+  jarvis scan HOST[:PORT] DNS, TCP latency, TLS certificate expiry, HTTP status
+  jarvis timer 25m [label]  big countdown, then a notification and a chime
   jarvis boot             the boot sequence from a new terminal
   jarvis wallpaper [fetch|off|on|status]   random wallpapers fitted to your monitors
   jarvis portrait [FILE]  new banner portrait
@@ -89,7 +98,8 @@ class Screen:
 
 
 def put(cells, C, Rr):
-    OUT.write("\x1b[2J" + "".join(f"\x1b[{y + 1};{x + 1}H{v}" for (y, x), v in cells.items() if 0 <= y < Rr and 0 <= x < C - 1) + R); OUT.flush()
+    # one synchronized frame (DEC 2026): terminals that support it draw it at once, so nothing flickers
+    OUT.write("\x1b[?2026h\x1b[2J" + "".join(f"\x1b[{y + 1};{x + 1}H{v}" for (y, x), v in cells.items() if 0 <= y < Rr and 0 <= x < C - 1) + R + "\x1b[?2026l"); OUT.flush()
 
 
 def text_at(cells, y, x, s, col):
@@ -241,6 +251,407 @@ def data(secs=3.0):
     line(random.choice(QUIPS))
 
 
+# ── more visuals ─────────────────────────────────────────────────────────────
+def loop(secs, frame, dt=0.05):
+    """Run frame(el, C, Rr) -> cells until secs pass or a key is pressed. Returns True if it ran to the end."""
+    C, Rr = size()
+    with Screen() as sc:
+        start = time.time()
+        while (el := time.time() - start) < secs:
+            put(frame(el, C, Rr), C, Rr)
+            if sc.key(dt): return False
+    return True
+
+
+def globe(secs=6.0):
+    """A holographic wireframe globe turns while uplinks arc between cities."""
+    if not tty_ok(): return
+    cities = [(35.7, 51.4), (40.7, -74.0), (34.0, -118.2), (51.5, -0.1), (35.7, 139.7), (-33.9, 151.2), (25.2, 55.3), (1.3, 103.8), (52.5, 13.4), (-23.5, -46.6)]
+    links = [(0, 1), (2, 4), (3, 6), (5, 7), (8, 9), (0, 4), (1, 3)]
+    def proj(lat, lon, el, cx, cy, R, lift=1.0):
+        la, lo, t = math.radians(lat), math.radians(lon) + el * 0.5, 0.35
+        X, Y, Z = math.cos(la) * math.sin(lo), math.sin(la), math.cos(la) * math.cos(lo)
+        Y, Z = Y * math.cos(t) - Z * math.sin(t), Y * math.sin(t) + Z * math.cos(t)
+        return int(cx + R * lift * 2.1 * X), int(cy - R * lift * Y), Z
+    def frame(el, C, Rr):
+        cx, cy, R = C / 2, Rr / 2, min(Rr / 2 - 2, C / 4.6); cells = {}
+        for lon in range(0, 360, 20):                        # meridians
+            for lat in range(-90, 91, 4):
+                x, y, z = proj(lat, lon, el, cx, cy, R)
+                cells.setdefault((y, x), (A2 + "·") if z > 0 else (DIM + "·"))
+        for lat in range(-60, 61, 30):                       # parallels
+            for lon in range(0, 360, 3):
+                x, y, z = proj(lat, lon, el, cx, cy, R)
+                if z > 0: cells[(y, x)] = A2 + "·"
+        for i, (a, b) in enumerate(links):                    # great-circle uplinks, lifted off the surface
+            (la1, lo1), (la2, lo2) = cities[a], cities[b]
+            head = ((el * 0.6 + i * 0.37) % 1.4)
+            for k in range(41):
+                u = k / 40; lat, lon = la1 + (la2 - la1) * u, lo1 + (lo2 - lo1) * u
+                x, y, z = proj(lat, lon, el, cx, cy, R, 1 + 0.22 * math.sin(math.pi * u))
+                if z > -0.1 and u <= head: cells[(y, x)] = (G if abs(u - head) < .08 else RD) + ("•" if abs(u - head) < .08 else "·")
+        for lat, lon in cities:
+            x, y, z = proj(lat, lon, el, cx, cy, R)
+            if z > 0: cells[(y, x)] = B + G + "◆"
+        text_at(cells, 1, 2, "GLOBAL UPLINK · STARK SATELLITE NETWORK", A2)
+        text_at(cells, Rr - 2, 2, f"nodes {len(cities)}   links {len(links)}   latency {38 + int(10 * math.sin(el * 2))} ms", G)
+        return cells
+    loop(secs, frame)
+    line("Uplink stable across every node, sir.")
+
+
+def _tcp_peers():
+    """Established TCP connections from /proc: [(remote ip, port, program)]."""
+    import ipaddress
+    inode_prog = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit(): continue
+        try:
+            comm = open(f"/proc/{pid}/comm").read().strip()
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                t = os.readlink(f"/proc/{pid}/fd/{fd}")
+                if t.startswith("socket:["): inode_prog[t[8:-1]] = comm
+        except OSError:
+            continue
+    peers = []
+    for f, v6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
+        try: rows = open(f).read().split("\n")[1:]
+        except OSError: continue
+        for r in rows:
+            c = r.split()
+            if len(c) < 10 or c[3] != "01": continue          # 01 = ESTABLISHED
+            h, port = c[2].split(":")
+            b = bytes.fromhex(h)
+            raw = b"".join(b[i:i + 4][::-1] for i in range(0, len(b), 4))
+            ip = ipaddress.ip_address(raw)
+            if v6 and ip.ipv4_mapped: ip = ip.ipv4_mapped
+            if ip.is_loopback: continue
+            peers.append((str(ip), int(port, 16), inode_prog.get(c[9], "?")))
+    return peers
+
+
+def radar(secs=8.0):
+    """Radar sweep: the blips are this machine's real network connections."""
+    if not tty_ok(): return
+    peers = _tcp_peers()[:40]
+    def frame(el, C, Rr):
+        cx, cy, R = C / 2 - 12, Rr / 2, min(Rr / 2 - 2, C / 5.5); cells = {}; sweep = (el * 1.6) % (2 * math.pi)
+        for f in (0.33, 0.66, 1.0):
+            n = int(2 * math.pi * R * f * 1.8)
+            for k in range(n):
+                a = 2 * math.pi * k / n; cells[(int(cy + R * f * math.sin(a)), int(cx + R * f * 2.1 * math.cos(a)))] = DIM + "·"
+        for k in range(int(R * 2.1)):                            # sweep arm and its fading wake
+            for lag, col in ((0, G), (.08, RD), (.16, fg(110, 20, 28))):
+                a = sweep - lag; cells[(int(cy + k / 2.1 * math.sin(a)), int(cx + k * math.cos(a)))] = col + "·"
+        shown = 0
+        for ip, port, prog in peers:
+            h = abs(hash(ip)) % 3600 / 10; a = math.radians(h); d = 0.25 + (abs(hash((ip, port))) % 70) / 100
+            x, y = int(cx + R * d * 2.1 * math.cos(a)), int(cy + R * d * math.sin(a))
+            age = (sweep - a) % (2 * math.pi)
+            if age < 2.2:
+                col = A if age < .5 else A2 if age < 1.2 else DIM; cells[(y, x)] = B + col + "◆"
+                if age < .9: text_at(cells, y, x + 2, f"{prog} → {ip}:{port}", col); shown += 1
+        side = C - 30
+        text_at(cells, 1, 2, "PERIMETER SCAN · live TCP connections", A2)
+        text_at(cells, 3, side, f"contacts {len(peers):>3}", G)
+        ports = {}
+        for _, p, prog in peers: ports[(p, prog)] = ports.get((p, prog), 0) + 1
+        for i, ((p, prog), n) in enumerate(sorted(ports.items(), key=lambda kv: -kv[1])[:Rr - 8]):
+            text_at(cells, 5 + i, side, f"{n:>3} × :{p:<6}{prog[:12]}", S)
+        if not peers: text_at(cells, Rr - 2, 2, "no outside connections right now - all quiet, sir", C)
+        return cells
+    loop(secs, frame)
+    line(f"{len(peers)} contacts on the perimeter, sir. None hostile." if peers else "Perimeter clear, sir.")
+
+
+def flight(secs=7.0):
+    """Flight mode: stars rush past, artificial horizon banks, HUD readouts."""
+    if not tty_ok(): return
+    rnd = random.Random(3); stars = [[rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(.1, 1)] for _ in range(260)]
+    def frame(el, C, Rr):
+        cx, cy = C / 2, Rr / 2; cells = {}; spd = 0.012 + 0.03 * min(1, el / 2)
+        for s_ in stars:
+            s_[2] -= spd
+            if s_[2] <= 0.05: s_[0], s_[1], s_[2] = rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1
+            x, y = int(cx + s_[0] / s_[2] * C / 3), int(cy + s_[1] / s_[2] * Rr / 3)
+            cells[(y, x)] = (fg(*WHITE) + "*") if s_[2] < .25 else (S + "·") if s_[2] < .6 else (DIM + "·")
+        roll, pitch = math.sin(el * 0.7) * 0.35, math.sin(el * 0.45) * 3
+        for k in range(-int(C * .35), int(C * .35)):           # horizon line, banking
+            cells[(int(cy + pitch + k * math.tan(roll) / 2.1), int(cx + k))] = G + "─"
+        for p in (-6, 6):                                        # pitch ladder
+            for k in range(-8, 9):
+                if abs(k) > 2: cells[(int(cy + pitch + p + k * math.tan(roll) / 2.1), int(cx + k))] = RD + "─"
+        for dx, ch in ((-3, "─"), (-2, "─"), (-1, "╲"), (0, "◇"), (1, "╱"), (2, "─"), (3, "─")): cells[(int(cy), int(cx) + dx)] = B + G + ch
+        text_at(cells, 1, 2, f"ALT {int(9000 + el * 1400):>6} ft", A2); text_at(cells, 2, 2, f"SPD  {int(300 + 220 * min(1, el / 2)):>4} kt", A2)
+        text_at(cells, 1, C - 18, f"HDG {int(90 + roll * 60) % 360:03d}°", G); text_at(cells, 2, C - 18, f"THR {'▮' * (4 + int(el) % 5)}", G)
+        text_at(cells, Rr - 2, 2, "FLIGHT STABILIZERS ONLINE", RD)
+        return cells
+    loop(secs, frame, 0.04)
+    line("Landing gear down, sir. Smooth flight.")
+
+
+def armor(secs=5.0):
+    """Armor deploy: red and gold plates fly in and lock into place."""
+    if not tty_ok(): return
+    C, Rr = size(); cx, cy = C / 2, Rr / 2; rnd = random.Random(5); plates = []
+    for row in range(-int(Rr * .4), int(Rr * .4) + 1, 2):
+        for col in range(-int(C * .3), int(C * .3) + 1, 4):
+            x, y = col + (2 if (row // 2) % 2 else 0), row
+            if (x / (C * .3)) ** 2 + (y / (Rr * .42)) ** 2 > 1: continue
+            edge = rnd.choice(((rnd.uniform(-C, C), -Rr), (rnd.uniform(-C, C), Rr), (-C, rnd.uniform(-Rr, Rr)), (C, rnd.uniform(-Rr, Rr))))
+            plates.append((cx + x, cy + y, edge, math.hypot(x / 2, y) / (Rr * .5), rnd.random() < .55))
+    def frame(el, C_, Rr_):
+        cells = {}; locked = 0
+        for tx, ty, (ex, ey), d, red in plates:
+            t = max(0.0, min(1.0, (el - d * 1.6) / 0.7)); t = 1 - (1 - t) ** 3
+            x, y = int(ex + cx + (tx - ex - cx) * t), int(ey + cy + (ty - ey - cy) * t)
+            col = (RD if red else G) if t >= 1 else fg(*SILV_)
+            if t >= 1: locked += 1
+            cells[(y, x)] = col + "◢"; cells[(y, x + 1)] = col + "◣"; cells[(y + 1, x)] = col + "◥"; cells[(y + 1, x + 1)] = col + "◤"
+        if locked == len(plates):
+            sweep = int(((el * 1.5) % 1) * Rr_)
+            for x in range(0, C_ - 1): cells.setdefault((sweep, x), A + "─")
+        text_at(cells, Rr_ - 2, 2, f"ARMOR {int(100 * locked / max(1, len(plates))):>3}%   plates {locked}/{len(plates)}", G)
+        return cells
+    loop(secs, frame, 0.04)
+    line("Armor deployed. All systems nominal, sir.")
+
+
+# ── tools with real data ────────────────────────────────────────────────────
+def _bar(frac, w, warn=.7, crit=.9):
+    n = int(max(0, min(1, frac)) * w); col = RD if frac >= crit else G if frac >= warn else A
+    return col + "█" * n + DIM + "░" * (w - n) + R
+
+
+def _cpu_times():
+    out = {}
+    for l in open("/proc/stat"):
+        if l.startswith("cpu"):
+            p = l.split(); v = list(map(int, p[1:9])); out[p[0]] = (sum(v), v[3] + v[4])
+    return out
+
+
+def _proc_ticks():
+    t = {}
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                raw = open(f"/proc/{pid}/stat").read(); name = raw[raw.index("(") + 1:raw.rindex(")")]; f = raw[raw.rindex(")") + 2:].split()
+                t[pid] = (name, int(f[11]) + int(f[12]))
+            except (OSError, ValueError, IndexError):
+                pass
+    return t
+
+
+def _net_bytes():
+    rx = tx = 0
+    for l in open("/proc/net/dev").read().split("\n")[2:]:
+        if ":" in l:
+            n, d = l.split(":", 1); d = d.split()
+            if n.strip() != "lo": rx += int(d[0]); tx += int(d[8])
+    return rx, tx
+
+
+def _human(n):
+    for u in ("B", "K", "M", "G", "T"):
+        if n < 1024: return f"{n:.0f}{u}" if u == "B" else f"{n:.1f}{u}"
+        n /= 1024
+    return f"{n:.1f}P"
+
+
+def status():
+    """Live diagnostics HUD from /proc: CPU cores, memory, disks, network, battery, temperature, top processes."""
+    if not tty_ok():
+        return OUT.write("jarvis status needs a terminal\n")
+    prev_cpu, prev_proc, prev_net, prev_t = _cpu_times(), _proc_ticks(), _net_bytes(), time.time()
+    hz = os.sysconf("SC_CLK_TCK")
+    with Screen() as sc:
+        while not sc.key(1.0):
+            C, Rr = size(); cells = {}; now = time.time(); dt = max(1e-3, now - prev_t)
+            cpu, procs, net = _cpu_times(), _proc_ticks(), _net_bytes()
+            use = {k: 1 - (cpu[k][1] - prev_cpu[k][1]) / max(1, cpu[k][0] - prev_cpu[k][0]) for k in cpu if k in prev_cpu}
+            mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}
+            load = open("/proc/loadavg").read().split()[:3]; up = float(open("/proc/uptime").read().split()[0])
+            text_at(cells, 0, 2, f"J.A.R.V.I.S. DIAGNOSTICS · {os.uname().nodename} · up {int(up // 86400)}d {int(up % 86400 // 3600)}h {int(up % 3600 // 60)}m · load {' '.join(load)}", G)
+            text_at(cells, 1, 2, "━" * (C - 4), RD)
+            y = 3; w = max(10, min(40, C // 2 - 24))
+            text_at(cells, y, 2, f"CPU {use.get('cpu', 0) * 100:5.1f}%  ", A2); cells[(y, 15)] = _bar(use.get("cpu", 0), w); y += 1
+            cores = sorted((k for k in use if k != "cpu"), key=lambda k: int(k[3:]))
+            for i, k in enumerate(cores[:16]):
+                yy, xx = y + i // 2, 2 + (i % 2) * (w // 2 + 12)
+                text_at(cells, yy, xx, f"{k[3:]:>2}", DIM); cells[(yy, xx + 3)] = _bar(use[k], w // 2) + f" {use[k] * 100:3.0f}%"
+            y += (min(16, len(cores)) + 1) // 2 + 1
+            mt, ma = mem.get("MemTotal", 1), mem.get("MemAvailable", 0); st, sf = mem.get("SwapTotal", 0), mem.get("SwapFree", 0)
+            text_at(cells, y, 2, f"MEM {_human(mt - ma):>7}/{_human(mt):<7}", A2); cells[(y, 24)] = _bar((mt - ma) / mt, w); y += 1
+            if st: text_at(cells, y, 2, f"SWP {_human(st - sf):>7}/{_human(st):<7}", A2); cells[(y, 24)] = _bar((st - sf) / st, w); y += 1
+            y += 1; seen = set()
+            for l in open("/proc/mounts"):
+                dev, mnt, fs = l.split()[:3]
+                if fs not in ("ext4", "btrfs", "xfs", "vfat", "exfat", "ntfs3", "ntfs", "f2fs", "zfs") or dev in seen or mnt.startswith("/snap"): continue
+                seen.add(dev)
+                try: v = os.statvfs(mnt)
+                except OSError: continue
+                tot = v.f_blocks * v.f_frsize; used = tot - v.f_bavail * v.f_frsize
+                if tot and y < Rr - 9:
+                    text_at(cells, y, 2, f"DSK {mnt[:14]:<14} {_human(used):>6}/{_human(tot):<6}", A2); cells[(y, 36)] = _bar(used / tot, max(10, w - 12)); y += 1
+            rx, tx = net; text_at(cells, y + 1, 2, f"NET ↓ {_human((rx - prev_net[0]) / dt)}/s   ↑ {_human((tx - prev_net[1]) / dt)}/s", A2)
+            extra = []
+            for b in sorted(os.listdir("/sys/class/power_supply")) if os.path.isdir("/sys/class/power_supply") else []:
+                try: extra.append(f"BAT {open(f'/sys/class/power_supply/{b}/capacity').read().strip()}% {open(f'/sys/class/power_supply/{b}/status').read().strip().lower()}")
+                except OSError: pass
+            temps = []
+            for z in os.listdir("/sys/class/thermal") if os.path.isdir("/sys/class/thermal") else []:
+                try: temps.append(int(open(f"/sys/class/thermal/{z}/temp").read()) / 1000)
+                except (OSError, ValueError): pass
+            if temps: extra.append(f"TEMP {max(temps):.0f}°C")
+            text_at(cells, y + 2, 2, "   ".join(extra), A2)
+            top = sorted(((procs[p][1] - prev_proc[p][1], procs[p][0]) for p in procs if p in prev_proc), reverse=True)[:5]
+            col = C - 36 if C >= 96 else None
+            if col:
+                text_at(cells, 3, col, "TOP PROCESSES", G)
+                for i, (ticks, name) in enumerate(top): text_at(cells, 4 + i, col, f"{ticks / hz / dt * 100:5.1f}%  {name[:22]}", S)
+            text_at(cells, Rr - 1, 2, "any key: close", DIM)
+            put(cells, C, Rr)
+            prev_cpu, prev_proc, prev_net, prev_t = cpu, procs, net, now
+    line("Diagnostics closed. Everything within tolerance, sir.")
+
+
+def k8s():
+    """Cluster readout from kubectl (read-only): context, nodes, unhealthy pods, warning events."""
+    import json
+    if not shutil.which("kubectl"): return line("kubectl isn't installed, sir. No cluster to report on.")
+    def kc(*a):
+        r = subprocess.run(["kubectl", *a, "--request-timeout=8s"], capture_output=True, text=True, timeout=20)
+        if r.returncode: raise RuntimeError(r.stderr.strip().split("\n")[-1][:160])
+        return r.stdout
+    try:
+        ctx = subprocess.run(["kubectl", "config", "current-context"], capture_output=True, text=True, timeout=5).stdout.strip() or "?"
+        OUT.write(f"{A2}▸ {S}scanning {G}{ctx}{S} ...{R}\r"); OUT.flush()
+        nodes = json.loads(kc("get", "nodes", "-o", "json"))["items"]
+        pods = json.loads(kc("get", "pods", "-A", "-o", "json"))["items"]
+        try: events = json.loads(kc("get", "events", "-A", "--field-selector", "type=Warning", "-o", "json"))["items"]
+        except RuntimeError: events = []
+    except Exception as e:
+        OUT.write("\x1b[K"); return line(f"The cluster isn't answering, sir: {e}")
+    OUT.write("\x1b[K\n" + f"  {B}{G}CLUSTER {ctx}{R}\n  {RD}{'━' * 60}{R}\n")
+    ready = 0
+    for n in nodes:
+        st = {c["type"]: c["status"] for c in n["status"].get("conditions", [])}
+        ok = st.get("Ready") == "True"; ready += ok
+        roles = ",".join(k.split("/")[1] for k in n["metadata"].get("labels", {}) if k.startswith("node-role.kubernetes.io/")) or "worker"
+        press = [k for k in ("MemoryPressure", "DiskPressure", "PIDPressure") if st.get(k) == "True"]
+        OUT.write(f"  {(A + '◆') if ok else (RD + '◆')} {S}{n['metadata']['name']:<28}{DIM}{roles:<16}{n['status']['nodeInfo']['kubeletVersion']:<12}{RD}{' '.join(press)}{R}\n")
+    phases, bad = {}, []
+    for p in pods:
+        ph = p["status"].get("phase", "?"); phases[ph] = phases.get(ph, 0) + 1
+        cs = p["status"].get("containerStatuses", [])
+        restarts = sum(c.get("restartCount", 0) for c in cs)
+        waiting = [c["state"]["waiting"].get("reason", "") for c in cs if "waiting" in c.get("state", {})]
+        notready = ph == "Running" and any(not c.get("ready") for c in cs)
+        if ph not in ("Running", "Succeeded") or waiting or notready or restarts >= 10:
+            bad.append((p["metadata"]["namespace"], p["metadata"]["name"], waiting[0] if waiting else ("NotReady" if notready else ph), restarts))
+    OUT.write(f"\n  {G}nodes{R} {ready}/{len(nodes)} ready   {G}pods{R} " + "  ".join(f"{k} {v}" for k, v in sorted(phases.items())) + f"   {G}warnings{R} {len(events)}\n")
+    if bad:
+        OUT.write(f"\n  {RD}needs attention{R}\n")
+        for ns, name, why, rs in bad[:15]: OUT.write(f"  {RD}▸{R} {S}{ns}/{name}{R}  {G}{why}{R}{DIM}  restarts {rs}{R}\n")
+        if len(bad) > 15: OUT.write(f"  {DIM}... and {len(bad) - 15} more{R}\n")
+    OUT.write("\n"); down = len(nodes) - ready
+    if not bad and not down: return line("Cluster looks healthy, sir.")
+    parts = [f"{n} {w}{'s' if n != 1 else ''}" for n, w in ((len(bad), "pod"), (down, "node")) if n]
+    line(f"{' and '.join(parts)} need{'s' if len(bad) + down == 1 else ''} your attention, sir.")
+
+
+DIGITS = {"0": ["███", "█ █", "█ █", "█ █", "███"], "1": [" █ ", "██ ", " █ ", " █ ", "███"], "2": ["███", "  █", "███", "█  ", "███"],
+          "3": ["███", "  █", "███", "  █", "███"], "4": ["█ █", "█ █", "███", "  █", "  █"], "5": ["███", "█  ", "███", "  █", "███"],
+          "6": ["███", "█  ", "███", "█ █", "███"], "7": ["███", "  █", "  █", "  █", "  █"], "8": ["███", "█ █", "███", "█ █", "███"],
+          "9": ["███", "█ █", "███", "  █", "███"], ":": ["   ", " █ ", "   ", " █ ", "   "]}
+
+
+def _duration(s):
+    import re
+    if s.isdigit(): return int(s) * 60
+    parts = re.findall(r"(\d+)\s*([hms])", s.lower())
+    if not parts: raise ValueError(s)
+    return sum(int(n) * {"h": 3600, "m": 60, "s": 1}[u] for n, u in parts)
+
+
+def notify(title, body, sound="complete"):
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")): return
+    if shutil.which("notify-send"):
+        subprocess.Popen(["notify-send", "-a", "J.A.R.V.I.S.", "-i", "dialog-information", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for f in (os.path.join(HOME, f".local/share/sounds/Stark/stereo/{sound}.oga"),):
+        if os.path.exists(f) and shutil.which("paplay"):
+            subprocess.Popen(["paplay", f], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def timer(args):
+    """jarvis timer 25m [label]: big countdown, then a notification and a chime."""
+    try: total = _duration(args[0]) if args else 25 * 60
+    except ValueError: return line("Sir, I need a time like 25m, 90s or 1h30m.")
+    label = " ".join(args[1:]) or "Timer"
+    if not tty_ok():
+        time.sleep(total); notify(f"{label} complete, sir", f"{args[0] if args else '25m'} are up."); return
+    end = time.time() + total; done = False
+    with Screen() as sc:
+        while True:
+            left = max(0, int(round(end - time.time()))); C, Rr = size(); cells = {}
+            txt = (f"{left // 3600}:" if left >= 3600 else "") + f"{left % 3600 // 60:02d}:{left % 60:02d}"
+            wdt = len(txt) * 8; x0, y0 = int(C / 2 - wdt / 2), int(Rr / 2 - 4)
+            for i, ch in enumerate(txt):
+                for r, row in enumerate(DIGITS[ch]):
+                    for c, px in enumerate(row):
+                        if px != " ":
+                            for k in (0, 1): cells[(y0 + r, x0 + i * 8 + c * 2 + k)] = (RD if left <= 10 else G) + "█"
+            text_at(cells, y0 - 3, int(C / 2 - len(label) / 2), label.upper(), A2)
+            frac = 1 - left / max(1, total); bw = min(60, C - 10)
+            cells[(y0 + 7, int(C / 2 - bw / 2))] = _bar(frac, bw, 2, 2)
+            text_at(cells, Rr - 2, 2, "any key: cancel", DIM)
+            put(cells, C, Rr)
+            if left == 0: done = True; break
+            if sc.key(0.25): break
+    if done:
+        notify(f"{label} complete, sir", f"{args[0] if args else '25m'} are up.")
+        line(f"{label} complete, sir.")
+    else:
+        line("Timer cancelled, sir.")
+
+
+def scan(args):
+    """jarvis scan host[:port]: DNS, TCP latency, TLS certificate and HTTP status."""
+    import socket, ssl
+    if not args: return line("Which target, sir? jarvis scan example.com[:443]")
+    host, _, port = args[0].replace("https://", "").replace("http://", "").split("/")[0].partition(":")
+    port = int(port or 443)
+    def row(k, v, col=S): OUT.write(f"  {A2}▸ {G}{k:<10}{col}{v}{R}\n"); OUT.flush()
+    OUT.write(f"\n  {B}{G}TARGET {host}:{port}{R}\n  {RD}{'━' * 50}{R}\n")
+    t = time.time()
+    try: addrs = sorted({a[4][0] for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)})
+    except socket.gaierror as e: row("DNS", f"no answer ({e.strerror})", RD); return line("Target doesn't resolve, sir.")
+    row("DNS", f"{', '.join(addrs[:4])}{' …' if len(addrs) > 4 else ''}  ({(time.time() - t) * 1000:.0f} ms)")
+    lat = []
+    for _ in range(3):
+        t = time.time()
+        try: socket.create_connection((host, port), timeout=5).close(); lat.append((time.time() - t) * 1000)
+        except OSError as e: row("TCP", f"port {port} closed or filtered ({e.strerror or e})", RD); return line("The port isn't answering, sir.")
+    row("TCP", "open · " + "/".join(f"{v:.1f}" if v < 10 else f"{v:.0f}" for v in (min(lat), sum(lat) / len(lat), max(lat))) + " ms (min/avg/max)")
+    if port in (443, 8443, 6443) or "--tls" in args:
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, port), timeout=6) as s, ctx.wrap_socket(s, server_hostname=host) as ts:
+                cert = ts.getpeercert(); ver = ts.version()
+                days = int((ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) // 86400)
+                sub = dict(x[0] for x in cert.get("subject", ())); iss = dict(x[0] for x in cert.get("issuer", ()))
+                row("TLS", f"{ver} · {sub.get('commonName', '?')} · by {iss.get('organizationName', iss.get('commonName', '?'))}")
+                row("EXPIRES", f"in {days} days ({cert['notAfter']})", RD if days < 14 else G if days < 30 else S)
+                if port != 6443:
+                    ts.sendall(f"HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: jarvis\r\nConnection: close\r\n\r\n".encode())
+                    first = ts.recv(256).decode("latin-1").split("\r\n")[0]
+                    row("HTTP", first or "no reply")
+        except ssl.SSLCertVerificationError as e: row("TLS", f"certificate NOT trusted: {e.verify_message}", RD)
+        except (OSError, ssl.SSLError) as e: row("TLS", f"handshake failed: {e}", RD)
+    OUT.write("\n"); line("Scan complete, sir.")
+
+
 # ── banner and speech ───────────────────────────────────────────────────────
 def portrait_rows():
     p = os.environ.get("STARK_PORTRAIT") or os.path.join(STARK, "stark-portrait.png")
@@ -265,11 +676,16 @@ def crest_rows():
     return [r.replace("$1", S).replace("$2", RD).replace("$3", A) + R + " " * (w - len(plain(r))) for r in rows], w
 
 
+def greeting():
+    h = time.localtime().tm_hour
+    return "Working late, sir?" if h < 5 else "Good morning, sir." if h < 12 else "Good afternoon, sir." if h < 18 else "Good evening, sir."
+
+
 def banner():
     if tty_ok(): boot()
     right = ["", f"{B}{G}T O N Y   S T A R K{R}", f"{RD}{'━' * 29}{R}", f"{S}Stark Industries{R}",
              f"{S}Arc reactor {A}online{S} · armor {G}standing by{R}", "", f"{G}❝{R} {C}{random.choice(QUIPS)}{R} {G}❞{R}", "",
-             f"{A}◆{R} {S}J.A.R.V.I.S. at your service, sir.{R}"]
+             f"{A}◆{R} {S}{greeting()} J.A.R.V.I.S. at your service.{R}"]
     img = portrait_rows()
     if img: left, w = [r + R for r in img], 22; right = [""] + right
     else: left, w = crest_rows()
@@ -296,8 +712,16 @@ def say(text):
 def react(kind, arg=""):
     if not is_on(): return
     if kind == "notfound": line(random.choice(NOTFOUND).format(arg), err=True)
-    elif kind == "fail": line(f"{random.choice(FAILED)} {DIM}(exit {arg})")
-    elif kind == "done": line(f"{random.choice(DONE)} {DIM}({arg}s)")
+    elif kind in ("fail", "done"):
+        p = arg.split(" ", 2); code_or_secs = p[0]
+        if kind == "fail":
+            line(f"{random.choice(FAILED)} {DIM}(exit {code_or_secs})"); secs, cmd = (int(p[1]) if len(p) > 1 and p[1].isdigit() else 0), (p[2] if len(p) > 2 else "")
+        else:
+            secs, cmd = int(code_or_secs or 0), " ".join(p[1:]); line(f"{random.choice(DONE)} {DIM}({secs}s)")
+        quiet = ("vim", "nvim", "nano", "less", "man", "ssh", "top", "htop", "btop", "k9s", "tmux", "watch", "jarvis", "stark", "python3", "python", "node", "zsh", "bash", "fish")
+        if secs >= int(os.environ.get("STARK_NOTIFY_AFTER", 60)) and cmd and cmd.split()[0] not in quiet:
+            t = f"{secs // 60}m {secs % 60}s" if secs >= 60 else f"{secs}s"
+            notify("Task complete, sir" if kind == "done" else "Task failed, sir", f"{cmd[:80]} · {t}", "complete" if kind == "done" else "dialog-error")
     elif kind == "pre":
         for prefixes, msg in PRE:
             if arg.lstrip().startswith(prefixes): line(msg); break
@@ -320,7 +744,15 @@ def main(a):
     elif c == "hud": hud()
     elif c == "repulsor": repulsor()
     elif c == "data": data()
-    elif c == "protocol": reactor(3); hud(3.5); repulsor()
+    elif c == "globe": globe()
+    elif c == "radar": radar()
+    elif c == "flight": flight()
+    elif c == "armor": armor()
+    elif c == "protocol": reactor(3); armor(3.5); hud(3.5); repulsor()
+    elif c == "status": status()
+    elif c == "k8s": k8s()
+    elif c == "scan": scan(a[1:])
+    elif c == "timer": timer(a[1:])
     elif c == "boot": boot(force=True)
     elif c == "react": react(a[1] if len(a) > 1 else "", " ".join(a[2:]))
     elif c == "off": flag(OFF, True, f"Going quiet, sir. ('{NAME} on' to bring me back)")
@@ -332,7 +764,8 @@ def main(a):
     elif c == "doctor": run("bash", os.path.join(STARK, "stark-doctor.sh"))
     else:
         OUT.write(f"{G}{NAME}{R} " + " · ".join(f"{S}{x}{R}" for x in (
-            "quip", "say <text>", "reactor", "hud", "repulsor", "data", "protocol", "boot", "banner",
+            "quip", "say <text>", "reactor", "hud", "repulsor", "data", "globe", "radar", "flight", "armor", "protocol",
+            "status", "k8s", "scan <host>", "timer 25m", "boot", "banner",
             "wallpaper [fetch|off|on]", "portrait", "anim on|off", "off|on", "doctor")) + "\n")
 
 

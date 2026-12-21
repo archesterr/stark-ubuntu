@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Window open/close effects: windows open and vanish through an gold portal or a burst of energy.
+# Window open/close effects: windows open and vanish as gold hex armor plates or an arc-blue HUD glitch.
 # Uses the "Burn My Windows" GNOME extension (downloaded from extensions.gnome.org, needs internet).
 set -euo pipefail
 UUID='burn-my-windows@schneegans.github.com'
@@ -8,18 +8,22 @@ ST="$HOME/.local/share/stark/state"; mkdir -p "$ST"
 PROF="${XDG_CONFIG_HOME:-$HOME/.config}/burn-my-windows/profiles"
 
 # the gold profile (any existing profiles are moved aside, rollback puts them back)
-if ls "$PROF"/*.conf >/dev/null 2>&1 && [ ! -f "$PROF/stark.conf" ]; then
-  mkdir -p "$PROF.pre-stark"; mv "$PROF"/*.conf "$PROF.pre-stark/"
-fi
+for f in "$PROF"/*.conf; do                  # any other profile (yours, or the other character kit's) is moved aside
+  [ -f "$f" ] && [ "$(basename "$f")" != stark.conf ] && { mkdir -p "$PROF.pre-stark"; mv -f "$f" "$PROF.pre-stark/"; }
+done
 mkdir -p "$PROF"
 cat > "$PROF/stark.conf" <<'CONF'
 [burn-my-windows-profile]
-portal-enable-effect=true
-portal-animation-time=1000
-portal-color='rgb(127, 227, 255)'
-energize-a-enable-effect=true
-energize-a-animation-time=1300
-energize-a-color='rgb(240, 180, 41)'
+hexagon-enable-effect=true
+hexagon-animation-time=900
+hexagon-scale=2.4
+hexagon-line-width=2.0
+hexagon-line-color='rgba(240, 180, 41, 0.9)'
+hexagon-glow-color='rgba(206, 25, 38, 0.8)'
+hexagon-additive-blending=true
+glitch-enable-effect=true
+glitch-animation-time=700
+glitch-color='rgb(127, 227, 255)'
 CONF
 
 if [ ! -d "$EXT" ]; then
@@ -37,6 +41,8 @@ if [ ! -d "$EXT" ]; then
   fi
 fi
 
+[ "$(gsettings get org.gnome.shell disable-user-extensions 2>/dev/null)" = true ] && echo "  ! all user extensions are switched off: gsettings set org.gnome.shell disable-user-extensions false"
+[ "$(gsettings get org.gnome.desktop.interface enable-animations 2>/dev/null)" = false ] && echo "  ! animations are switched off: gsettings set org.gnome.desktop.interface enable-animations true"
 # enable it (takes effect after the next log out/in if the shell hasn't seen the new extension yet)
 gnome-extensions enable "$UUID" 2>/dev/null || {
   list=$(gsettings get org.gnome.shell enabled-extensions)
@@ -49,4 +55,4 @@ PY
 )
   gsettings set org.gnome.shell enabled-extensions "$new"; touch "$ST/windows.enabled-by-stark"
 }
-echo "  ✓ window effects: arc-blue portal / gold energy burst (log out and back in once)"
+echo "  ✓ window effects: gold hex armor plates / arc-blue HUD glitch (log out and back in once)"

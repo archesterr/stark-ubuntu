@@ -15,18 +15,19 @@ command_not_found_handler() {
   (( $+functions[_stark_orig_cnf] )) && _stark_orig_cnf "$@"
   return 127
 }
-typeset -g _stark_t0= _stark_ran=
+typeset -g _stark_t0= _stark_ran= _stark_cmd=
 _stark_preexec() {
   _stark_on || return 0
-  _stark_t0=$EPOCHSECONDS _stark_ran=1
+  _stark_cmd=$1 _stark_t0=$EPOCHSECONDS _stark_ran=1
   [[ -t 1 ]] && case $1 in "git push"*|ssh\ *|"kubectl delete"*|"rm -rf"*|"rm -fr"*) stark react pre "$1" ;; esac
 }
 _stark_precmd() {
   local rc=$?                                 # first statement: keeps the exit status for prompts that show it
   if [[ -n $_stark_ran && -t 1 ]] && _stark_on; then
     local dt=$(( EPOCHSECONDS - ${_stark_t0:-$EPOCHSECONDS} ))
-    if (( rc >= 2 && rc != 127 && rc != 130 && rc != 141 && rc != 148 )); then stark react fail $rc
-    elif (( rc == 0 && dt >= 15 )); then stark react done $dt; fi
+    if (( rc >= 2 && rc != 127 && rc != 130 && rc != 141 && rc != 148 )); then stark react fail $rc $dt "$_stark_cmd"
+    elif (( rc == 0 && dt >= 15 )); then stark react done $dt "$_stark_cmd"
+    elif (( rc != 0 && rc != 130 && dt >= 60 )); then stark react fail $rc $dt "$_stark_cmd"; fi
   fi
   _stark_ran=
   return $rc

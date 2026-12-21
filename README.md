@@ -19,7 +19,7 @@ A hot-rod red, gold and arc-reactor blue, Iron Man themed desktop for **Ubuntu 2
 | Shells | **bash, zsh and fish**: banner with a J.A.R.V.I.S. boot sequence, the `jarvis` command, reactions to typos, failures and long jobs, and red/gold colors for `ls`, `grep`, `man`, `fzf`, `sudo` and syntax highlighting. A red-and-gold prompt for bash if you still have Ubuntu's default. `jarvis` also works from any other shell |
 | Terminal | GNOME Terminal / Ptyxis palette (red stays red, blue is arc-reactor blue), Powerlevel10k colors, tmux, fastfetch config |
 | Apps | btop, vim, bat, k9s, VS Code, Firefox, Chrome (one manual step), GNOME Text Editor, Telegram and Obsidian theme files |
-| Extras | Arc-blue portal / gold energy window effects (installs [Burn My Windows](https://extensions.gnome.org/extension/4679/burn-my-windows/)), a J.A.R.V.I.S.-style sound theme |
+| Extras | Window effects: windows assemble and vanish as gold hex armor plates or an arc-blue HUD glitch (on Wayland, log out and back in once after installing) (installs [Burn My Windows](https://extensions.gnome.org/extension/4679/burn-my-windows/)), a J.A.R.V.I.S.-style sound theme |
 | Safety | A restore point before every run, per-part rollback, a full rollback and a `--dry-run` (see `ROLLBACK.md`) |
 
 ## Install
@@ -47,17 +47,41 @@ A menu lets you pick what Stark takes over. What fits your machine is pre-select
 
 ## The jarvis command
 
+Visuals (any key stops one):
+
 ```bash
-jarvis reactor       # the arc reactor spins up        (any key stops a visual)
+jarvis reactor       # the arc reactor spins up
+jarvis armor         # red and gold plates fly in and lock into place
 jarvis hud           # targeting HUD: scan, lock, report
 jarvis repulsor      # charge and fire a repulsor
+jarvis globe         # holographic globe with live uplinks
+jarvis radar         # radar sweep whose blips are this machine's real network connections
+jarvis flight        # stars rush past, the horizon banks, HUD readouts
 jarvis data          # J.A.R.V.I.S. data rain
-jarvis protocol      # reactor, HUD, then repulsor
+jarvis protocol      # reactor, armor, HUD, then repulsor
+```
+
+Tools with real data:
+
+```bash
+jarvis status                 # live diagnostics: every CPU core, memory, disks, network, battery, temperature, top processes
+jarvis k8s                    # your current Kubernetes context: nodes, unhealthy pods, warning events (read-only kubectl)
+jarvis scan example.com       # DNS, TCP latency, TLS certificate and days to expiry, HTTP status (any host[:port])
+jarvis timer 25m "deploy"     # big countdown, then a desktop notification and a chime
+```
+
+And in every terminal:
+
+- A boot sequence, the banner and a greeting for the time of day.
+- Reactions to typos, failed commands and long jobs.
+- A desktop notification with a chime when a command that took over a minute finishes or fails, so you can look away (`STARK_NOTIFY_AFTER=120` changes the minute; editors, ssh and other interactive programs never notify).
+
+```bash
 jarvis say Hello     # Stark's portrait with a speech bubble
 jarvis quip          # one of Stark's lines
 jarvis off | on      # reactions to your commands off / on
 jarvis anim off      # no boot sequence
-jarvis doctor        # what works, and how to fix the rest
+jarvis doctor        # what works, and how to fix the rest (shells, cursor, window effects, wallpaper)
 ```
 
 `stark` is the same command. `STARK_BANNER=0` hides the banner, `STARK_PROMPT=0` keeps your bash prompt.
@@ -98,7 +122,7 @@ Every binary file is generated from Ubuntu's Yaru theme or from scratch. [`tools
 
 ## Status and limits
 
-- Developed for Ubuntu 24.04.x with GNOME 46. Other versions may need tweaks.
+- Developed for Ubuntu 24.04 (GNOME 46); used on Ubuntu 26.04 (GNOME 50) too. The login-screen step stops by itself if your Yaru version is missing parts it needs.
 - The profile picture can't be rolled back by script (set it again in Settings > System > Users).
 - Not included: Discord and Spotify themes (they need client mods that break those apps' terms), a boot-screen theme.
 

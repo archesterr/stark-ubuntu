@@ -36,9 +36,11 @@ function __stark_postexec --on-event fish_postexec
     set -l rc $status
     __stark_on; and isatty stdout; or return
     if test $rc -ge 2; and not contains $rc 127 130 141 148
-        stark react fail $rc
+        stark react fail $rc (math -s0 $CMD_DURATION / 1000) $argv[1]
     else if test $rc -eq 0; and test "$CMD_DURATION" -ge 15000
-        stark react done (math -s0 $CMD_DURATION / 1000)
+        stark react done (math -s0 $CMD_DURATION / 1000) $argv[1]
+    else if test $rc -ne 0; and test $rc -ne 130; and test "$CMD_DURATION" -ge 60000
+        stark react fail $rc (math -s0 $CMD_DURATION / 1000) $argv[1]
     end
 end
 
