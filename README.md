@@ -1,6 +1,6 @@
 # stark-ubuntu
 
-A hot-rod red, gold and arc-reactor blue, Iron Man themed desktop for **Ubuntu 24.04 / GNOME 46**. One command themes the shell, apps, terminal, icons, cursor, sounds, window effects and login screen, and gives you **J.A.R.V.I.S.** in bash, zsh and fish. Another command puts everything back.
+A hot-rod red, gold and arc-reactor blue, Iron Man themed desktop for **Ubuntu 22.04 – 26.04 (GNOME 42 – 50)**. One command themes the shell, apps, terminal, icons, cursor, sounds, window effects and login screen, and gives you **J.A.R.V.I.S.** in bash, zsh and fish. Another command puts everything back.
 
 > Fan project. Not affiliated with or endorsed by Marvel or Disney. "Iron Man", "Tony Stark", "Stark Industries" and "J.A.R.V.I.S." belong to their owners. This repo ships **no Marvel artwork**: the wallpaper, avatar and login background are generated (`tools/make_stark_art.py`), and you can use your own pictures.
 
@@ -21,6 +21,12 @@ A hot-rod red, gold and arc-reactor blue, Iron Man themed desktop for **Ubuntu 2
 | Apps | btop, vim, bat, k9s, VS Code, Firefox, Chrome (one manual step), GNOME Text Editor, Telegram and Obsidian theme files |
 | Extras | Window effects: windows assemble and vanish as gold hex armor plates or an arc-blue HUD glitch (on Wayland, log out and back in once after installing) (installs [Burn My Windows](https://extensions.gnome.org/extension/4679/burn-my-windows/)), a J.A.R.V.I.S.-style sound theme |
 | Safety | A restore point before every run, per-part rollback, a full rollback and a `--dry-run` (see `ROLLBACK.md`) |
+
+## Which Ubuntu?
+
+Ubuntu **22.04, 24.04, 25.10 and 26.04** (GNOME 42 to 50, X11 or Wayland), and any Ubuntu flavor for the terminal and app parts. At install time the desktop theme and the login screen are **built from the Yaru that is installed on your machine**, so they match your GNOME version; if that fails, the shipped copy (made from Ubuntu 24.04) is used. Monitors are read from the session itself (Mutter on Wayland, xrandr on X11). On a desktop that is not GNOME 42+, the desktop parts are skipped and the terminal and apps still install. The installer prints what it found: `Ubuntu 26.04, GNOME 50, wayland session, Python 3.14`.
+
+Honest limit: built and tested on 24.04 and with simulated GNOME 42, 46 and 50 environments; the real 22.04, 25.10 and 26.04 desktops are on you to confirm. If something looks off, run `jarvis doctor`.
 
 ## Install
 
@@ -122,7 +128,7 @@ Every binary file is generated from Ubuntu's Yaru theme or from scratch. [`tools
 
 ## Status and limits
 
-- Developed for Ubuntu 24.04 (GNOME 46); used on Ubuntu 26.04 (GNOME 50) too. The login-screen step stops by itself if your Yaru version is missing parts it needs.
+- Developed on Ubuntu 24.04 (GNOME 46); see *Which Ubuntu?* above for the other releases.
 - The profile picture can't be rolled back by script (set it again in Settings > System > Users).
 - Not included: Discord and Spotify themes (they need client mods that break those apps' terms), a boot-screen theme.
 

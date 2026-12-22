@@ -5,6 +5,10 @@ ok()  { printf '  \e[38;2;238;186;64m✓\e[0m %s\n' "$1"; }
 bad() { printf '  \e[38;2;79;85;94m✗ %s\e[0m\n      -> %s\n' "$1" "$2"; }
 t()   { if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$3"; fi; }
 
+echo "━━ THIS MACHINE ━━"
+. "$(dirname "$(readlink -f "$0")")/lib.sh" 2>/dev/null || . "$STARK/rollback/lib.sh" 2>/dev/null
+command -v sys_info >/dev/null && echo "  $(sys_info)"
+
 echo "━━ TERMINAL ━━"
 sh=$(basename "$(getent passwd "$USER" | cut -d: -f7)")
 echo "  your login shell: $sh"

@@ -27,16 +27,48 @@ def sh(*a):
     return subprocess.run(a, capture_output=True, text=True, timeout=30)
 
 
+def _xrandr():
+    out = sh("xrandr", "--listmonitors").stdout
+    return [(n, int(w), int(h), int(x), int(y)) for n, w, h, x, y in
+            re.findall(r"^\s*\d+:\s+[+*]*(\S+)\s+(\d+)/\d+x(\d+)/\d+([+-]\d+)([+-]\d+)", out, re.M)]
+
+
+def parse_mutter(state):
+    """GetCurrentState() -> [(name, w, h, x, y)]. Sizes are the real pixels of each screen's current mode.
+    shortcut: logical x/y are multiplied by their scale, exact only when all screens share one scale."""
+    _serial, mons, logical, _props = state
+    cur = {}
+    for spec, modes, _p in mons:
+        for md in modes:
+            if md[6].get("is-current"):
+                cur[spec[0]] = (int(md[1]), int(md[2]))
+    out = []
+    for x, y, scale, _tr, _primary, specs, _p in logical:
+        for s in specs[:1]:                                  # mirrored screens count once
+            if s[0] in cur:
+                out.append((s[0], cur[s[0]][0], cur[s[0]][1], round(x * scale), round(y * scale)))
+    return out
+
+
+def _mutter():
+    from gi.repository import Gio
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    r = bus.call_sync("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig",
+                      "GetCurrentState", None, None, Gio.DBusCallFlags.NONE, 5000, None)
+    return parse_mutter(r.unpack())
+
+
 def monitors():
-    """[(name, w, h, x, y)] from xrandr; remembered, so the background timer still works without a display."""
-    try:
-        out = sh("xrandr", "--listmonitors").stdout
-        m = [(n, int(w), int(h), int(x), int(y)) for n, w, h, x, y in
-             re.findall(r"^\s*\d+:\s+[+*]*(\S+)\s+(\d+)/\d+x(\d+)/\d+([+-]\d+)([+-]\d+)", out, re.M)]
-        if m:
-            ST.mkdir(parents=True, exist_ok=True); (ST / "monitors.json").write_text(json.dumps(m)); return m
-    except Exception:
-        pass
+    """[(name, w, h, x, y)] from the session (Mutter on Wayland, xrandr otherwise, either as the fallback); remembered,
+    so the background timer still works without a display."""
+    order = (_mutter, _xrandr) if os.environ.get("XDG_SESSION_TYPE") == "wayland" else (_xrandr, _mutter)
+    for f in order:
+        try:
+            m = f()
+            if m:
+                ST.mkdir(parents=True, exist_ok=True); (ST / "monitors.json").write_text(json.dumps(m)); return m
+        except Exception:
+            pass
     try:
         return [tuple(x) for x in json.loads((ST / "monitors.json").read_text())]
     except Exception:

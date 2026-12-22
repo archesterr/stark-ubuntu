@@ -73,6 +73,15 @@ else
   dropped=$(echo "$prev" | grep . | grep -vxF "$sel" || true)
   [ -z "$dropped" ] || echo "Unchecked since last time: ${dropped//$'\n'/, } - they stay installed. Remove one with ~/.local/share/stark/rollback/stark-rollback.sh (see: help)"
 fi
+echo "This machine: $(sys_info)"
+if ! gnome_ok; then
+  d=$(printf '%s\n' "$STARK_COMPONENTS" | awk -F'|' 'NF>3 && $2=="Desktop"{print $1}')
+  if [ -n "$(echo "$sel" | grep -xF "$d" || true)" ]; then
+    echo "  GNOME 42 or newer not found: the desktop parts (wallpaper, theme, icons, login screen...) are skipped; terminal and app parts still install."
+    sel=$(echo "$sel" | grep -vxF "$d" || true); export STARK_SELECTED=$(echo "$sel" | grep . | paste -sd, -)
+    [ -n "$STARK_SELECTED" ] || { echo "Nothing left to install."; exit 0; }
+  fi
+fi
 echo "Installing: ${STARK_SELECTED//,/, }"
 
 chmod 644 core/stark-wallpaper-3840x1080.jpg 2>/dev/null || true

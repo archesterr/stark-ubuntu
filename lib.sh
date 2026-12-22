@@ -5,16 +5,16 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 # id | group | what it does | installed by default when ...
 STARK_COMPONENTS='
-wallpaper|Desktop|Stark wallpaper + lock screen|true
-wallpapers|Desktop|Random Stark wallpapers fitted to your monitors (downloads ~10)|true
-avatar|Desktop|Profile picture|true
-desktop|Desktop|Window theme, top bar, menus, dark mode|true
-icons|Desktop|Stark icons|true
-cursor|Desktop|Stark mouse cursor|true
-sounds|Desktop|Stark sound theme|true
-effects|Desktop|Window open/close effects (installs Burn My Windows)|true
-dock|Desktop|Dock colors|gsettings list-schemas | grep -q dash-to-dock
-gdm|Desktop|Login screen (asks for sudo)|true
+wallpaper|Desktop|Stark wallpaper + lock screen|has gnome-shell
+wallpapers|Desktop|Random Stark wallpapers fitted to your monitors (downloads ~10)|has gnome-shell
+avatar|Desktop|Profile picture|has gnome-shell
+desktop|Desktop|Window theme, top bar, menus, dark mode|has gnome-shell
+icons|Desktop|Stark icons|has gnome-shell
+cursor|Desktop|Stark mouse cursor|has gnome-shell
+sounds|Desktop|Stark sound theme|has gnome-shell
+effects|Desktop|Window open/close effects (installs Burn My Windows)|has gnome-shell
+dock|Desktop|Dock colors|has gnome-shell && gsettings list-schemas | grep -q dash-to-dock
+gdm|Desktop|Login screen (asks for sudo)|has gnome-shell
 terminal|Terminal|Terminal colors (GNOME Terminal / Ptyxis)|has gnome-terminal || has ptyxis
 bash|Terminal|Stark in bash: banner, stark command, reactions, colors, prompt|has bash
 zsh|Terminal|Stark in zsh: banner, stark command, reactions, colors|has zsh
@@ -34,3 +34,13 @@ appfiles|Apps|Telegram / Obsidian theme files|true
 '
 stark_ids() { printf '%s\n' "$STARK_COMPONENTS" | awk -F'|' 'NF>3{print $1}'; }
 stark_defaults() { printf '%s\n' "$STARK_COMPONENTS" | while IFS='|' read -r id g d cond; do [ -n "$id" ] && eval "$cond" >/dev/null 2>&1 && echo "$id"; done; true; }
+
+# What machine is this? Ubuntu 22.04 ... 26.04 and flavors; the desktop parts need GNOME 42+.
+sys_info() {
+  UBU=$(. /etc/os-release 2>/dev/null; echo "${VERSION_ID:-?}")
+  GNV=$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+  SESS=${XDG_SESSION_TYPE:-unknown}
+  local g="no GNOME"; [ -n "$GNV" ] && g="GNOME $GNV"
+  echo "Ubuntu $UBU, $g, $SESS session, Python $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo '?')"
+}
+gnome_ok() { local v; v=$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || true); [ -n "$v" ] && [ "$v" -ge 42 ]; }

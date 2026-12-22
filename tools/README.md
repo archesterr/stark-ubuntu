@@ -8,7 +8,7 @@ python3 tools/build_stark_assets.py theme  ubuntu/Stark
 python3 tools/build_stark_assets.py icons  icons-cursor/Stark-Icons
 python3 tools/build_stark_assets.py cursor icons-cursor/Stark-Cursor
 python3 tools/make_stark_art.py /tmp/art                        # wallpaper, avatar, login, new-tab art
-python3 tools/build_stark_assets.py gdm    gdm/gnome-shell-theme.gresource /tmp/art/stark-login.jpg
+python3 tools/build_stark_assets.py gdm    gdm/gnome-shell-theme.gresource gdm/stark-login.jpg
 python3 tools/build_stark_sounds.py desktop/sounds/Stark/stereo
 ```
 

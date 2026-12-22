@@ -7,8 +7,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import theme_engine as B
 import stark_colors as SC
+import yaru_host as H
 
-B.remap = lru_cache(maxsize=None)(SC.yaru_remap)
+B.remap = lru_cache(maxsize=None)(SC.yaru_remap)   # icons / cursors use this; theme() and gdm() pick their own
 GOLD, REDH = "#eeba40", "#e7cf98"
 B.SHELL_OVERRIDES = f"""
 /* STARK: lock screen and login text in gold / champagne */
@@ -19,17 +20,39 @@ B.SHELL_OVERRIDES = f"""
 .login-dialog .user-widget-label,
 .login-dialog-username {{ color: {REDH}; }}
 """
-YARU = Path("/usr/share/themes/Yaru-viridian-dark")
+
+
+def host_remap(orange):
+    """Yaru-dark's orange accent is first turned into the green accent the remap expects, so it ends up red like the green variants."""
+    f = (lambda r, g, b: SC.yaru_remap(*H.orange_to_green(r, g, b))) if orange else SC.yaru_remap
+    return lru_cache(maxsize=None)(f)
+
+
+def shell_tree(ydir, out):
+    """Yaru's own shell folder if it has the stylesheet, else unpacked from the login-theme gresource (newer Ubuntu)."""
+    if (ydir / "gnome-shell" / "gnome-shell.css").is_file():
+        B.recolor_tree(ydir / "gnome-shell", out); return
+    src = H.gdm_source()
+    if not src:
+        raise SystemExit("no GNOME Shell theme found on this system")
+    raw = out.parent / (out.name + "-raw"); shutil.rmtree(raw, ignore_errors=True); raw.mkdir(parents=True)
+    H.extract_gresource(src, raw); B.recolor_tree(raw, out); shutil.rmtree(raw)
 
 
 def theme(out):
     out = Path(out); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
-    for v in ("gtk-3.0", "gtk-4.0", "gtk-2.0"): B.recolor_tree(YARU / v, out / v)
-    B.recolor_tree(YARU / "gnome-shell", out / "gnome-shell")
+    ydir, orange = H.theme_dir()
+    if ydir is None:
+        raise SystemExit("Yaru theme not found (is this Ubuntu desktop?)")
+    B.remap = host_remap(orange)
+    for v in ("gtk-3.0", "gtk-4.0", "gtk-2.0"):
+        if (ydir / v).is_dir(): B.recolor_tree(ydir / v, out / v)
+    shell_tree(ydir, out / "gnome-shell")
     css = out / "gnome-shell" / "gnome-shell.css"
     css.write_text(css.read_text().replace("resource:///org/gnome/shell/theme/", "") + B.SHELL_OVERRIDES)
     (out / "index.theme").write_text("[Desktop Entry]\nType=X-GNOME-Metatheme\nName=Stark\nComment=Hot-rod red, gold and gunmetal (based on Yaru)\n"
                                      "Encoding=UTF-8\n\n[X-GNOME-Metatheme]\nGtkTheme=Stark\nIconTheme=Stark-Icons\nCursorTheme=Stark-Cursor\n")
+    print("theme built from", ydir.name)
 
 
 ATTR = re.compile(r'((?:fill|stroke|stop-color|flood-color|lighting-color)=")(' + "|".join(B.NAMED) + r')(")')
@@ -82,10 +105,11 @@ def cursor(out):
 
 def gdm(out, login_jpg):
     out = Path(out); work = out.parent / "gdm-stark-work"; shutil.rmtree(work, ignore_errors=True); work.mkdir(parents=True)
-    src = "/usr/share/gnome-shell/theme/Yaru/gnome-shell-theme.gresource"
-    for p in subprocess.run(["gresource", "list", src], capture_output=True, text=True, check=True).stdout.split():
-        rel = p.replace("/org/gnome/shell/theme/", ""); (work / rel).parent.mkdir(parents=True, exist_ok=True)
-        (work / rel).write_bytes(subprocess.run(["gresource", "extract", src, p], capture_output=True, check=True).stdout)
+    src = H.gdm_source(avoid=("Stark",))
+    if not src:
+        raise SystemExit("this Ubuntu has no Yaru login theme to build from")
+    H.extract_gresource(src, work)
+    B.remap = host_remap(True)             # the login theme is Ubuntu's orange one
     rule = ('#lockDialogGroup {\n  background: #080a0c url("resource:///org/gnome/shell/theme/stark-login.jpg");\n'
             '  background-repeat: no-repeat;\n  background-size: cover;\n  background-position: center; }')
     n = 0
@@ -95,7 +119,8 @@ def gdm(out, login_jpg):
             if f.suffix == ".css":
                 t, k = re.subn(r"#lockDialogGroup \{\s*background-color:[^;]*; \}", rule, t); n += k; t += B.SHELL_OVERRIDES
             f.write_text(t)
-    assert n > 0, "login background rule not found"
+    if n == 0:
+        raise SystemExit("login background rule not found in this Ubuntu's theme - leaving the login screen alone")
     shutil.copy(login_jpg, work / "stark-login.jpg")
     files = sorted(str(f.relative_to(work)) for f in work.rglob("*") if f.is_file())
     xml = work.parent / "gdm-stark.gresource.xml"
@@ -103,7 +128,8 @@ def gdm(out, login_jpg):
                    + "".join(f"    <file>{f}</file>\n" for f in files) + "  </gresource>\n</gresources>\n")
     out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["glib-compile-resources", f"--sourcedir={work}", f"--target={out}", str(xml)], check=True)
-    print("gdm:", n, "background rules,", len(files), "files")
+    shutil.rmtree(work, ignore_errors=True); xml.unlink(missing_ok=True)
+    print("login theme built from", src)
 
 
 if __name__ == "__main__":

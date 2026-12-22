@@ -32,9 +32,9 @@ m_magic() {   # the stark command + Stark in bash, zsh and fish
   done
   run rm -f "$STARK/stark" "$STARK/stark-env.sh" "$STARK/stark.zsh" "$STARK/stark.bash" \
     "$HOME/.local/bin/stark" "$HOME/.local/bin/jarvis" "$CFG/fish/conf.d/stark.fish" "$CFG/stark/off" "$CFG/stark/no-anim"
-  local OTHER=doom   # the other character kit: its lines come back
+  local OTHER   # the other character kits: their lines come back
   for f in "$HOME/.zshrc" "$HOME/.bashrc"; do [ -f "$f" ] && [ "$DRY" = 0 ] && sed -i "s|^# paused by stark-ubuntu: ||" "$f"; done
-  [ -f "$CFG/fish/conf.d/$OTHER.fish.paused" ] && run mv -f "$CFG/fish/conf.d/$OTHER.fish.paused" "$CFG/fish/conf.d/$OTHER.fish"
+  for OTHER in doom interstellar; do [ -f "$CFG/fish/conf.d/$OTHER.fish.paused" ] && run mv -f "$CFG/fish/conf.d/$OTHER.fish.paused" "$CFG/fish/conf.d/$OTHER.fish"; done
   say "stark command and shell magic removed from bash, zsh and fish (open a new terminal)"
 }
 m_sounds() {

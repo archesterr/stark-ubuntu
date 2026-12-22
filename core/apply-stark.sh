@@ -37,7 +37,7 @@ fi
 if want desktop; then
 echo "> Dark mode + gold system theme"
 gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
-gsettings set org.gnome.desktop.interface accent-color 'green' 2>/dev/null || true  # GNOME 47+ only
+gsettings set org.gnome.desktop.interface accent-color 'red' 2>/dev/null || true  # GNOME 47+ only
 for accent in viridian prussiangreen sage olive; do   # first gold-ish Yaru variant that exists
   if [ -d "/usr/share/themes/Yaru-$accent-dark" ]; then
     gsettings set org.gnome.desktop.interface gtk-theme "Yaru-$accent-dark"

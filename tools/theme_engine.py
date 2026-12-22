@@ -44,8 +44,11 @@ def recolor_text(text):
 
 def recolor_png(path):
     """Same mapping, per pixel (alpha kept). Symbolic PNGs are tinted at runtime, so they're skipped."""
-    import numpy as np
-    from PIL import Image
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:          # text-only themes don't need it; icons do (sudo apt install python3-pil python3-numpy)
+        return
     im = Image.open(path).convert("RGBA")
     a = np.asarray(im).copy()
     rgb = a[..., :3].reshape(-1, 3)
